@@ -1,0 +1,106 @@
+# Format danych i integracja
+
+## Snapshot `Problem` — `schemaVersion: 1.0`
+
+Schemat: `schema/problem.schema.json`.
+
+- `id`: klucz z przestrzenią dostawcy, np. `leetcode-1`. Nie jest ID rekordu bazy.
+- `provenance`: identyfikatory źródła, URL, czas UTC i hash odpowiedzi zadania.
+- `statementHtml`: zachowany oryginał. Nie wyświetlaj bez sanitizacji HTML.
+- `statementText`: tekstowa reprezentacja do przeglądu; nie zastępuje oryginału i nie jest wysyłana w obecnym żądaniu do modelu.
+- `contract`: rodzaj zadania, sygnatura, constraints i oryginalne metadane.
+- `starterCode`: oryginalne szablony startowe, nie rozwiązania.
+- `exampleInputsRaw`: źródłowy format przykładów, bez obietnicy gotowych expected values.
+
+`constraintsText` jest tekstem wyodrębnionym heurystycznie z sekcji ograniczeń,
+nie wykonywalnym językiem warunków. Obecna konwersja HTML ma znany błąd:
+`10<sup>4</sup>` może zostać zapisane jako `104` zamiast `10^4`.
+Problem dotyczy zarówno `constraintsText`, jak i `statementText`. Ograniczenia
+w znormalizowanym JSON-ie i eksporcie trzeba porównać z zachowanym `statementHtml`.
+Pełne wymagania mogą występować również poza sekcją constraints. API może nie
+udostępniać wszystkich informacji potrzebnych do samodzielnego oceniania.
+
+Obecny `RewriteCodec` przekazuje modelowi tytuł, trudność, tagi, pełny
+`statementHtml`, `contract` i `exampleInputsRaw` oraz wymagania generowania.
+Kontrakt zawiera również wyodrębnione `constraintsText`, które może być obarczone
+powyższym błędem. Szablony `starterCode` i metadane pochodzenia pozostają
+w snapshocie, ale nie są częścią tego wejścia do AI.
+
+Typy obsługiwane przez generowanie: `integer`/`int`, `long`, `boolean`, `double`,
+`string`/`String` oraz tablice tych typów. Wielowymiarowe tablice mogą wystąpić
+w modelu/generowaniu, lecz obecny profil runnera ich nie eksportuje. Inne typy
+zachowujemy w snapshocie, ale generowanie kończy się czytelnym błędem przed API.
+
+## Szkic `ProblemDraft` — `schemaVersion: 1.0`
+
+Schemat: `schema/draft.schema.json`.
+
+| Pole | Znaczenie |
+| --- | --- |
+| `revisionId` | Własny identyfikator rewizji opracowania |
+| `original` | Pełny niezmieniony snapshot wejściowy |
+| `rewrite` | Nowy tytuł, opis, przykłady i testy |
+| `generation` | Rzeczywisty dostawca (`gemini`/`ollama`), model, prompt, fingerprint wejścia, czas, liczba testów i zużycie tokenów |
+| `validation` | Faktycznie wykonane kontrole, statusy i ostrzeżenia |
+| `reviewStatus` | W tej wersji wyłącznie `NEEDS_REVIEW` |
+
+Każdy przykład ma uporządkowaną listę argumentów, wynik i objaśnienie.
+Każdy test ma dodatkowo unikalne ID, widoczność `PUBLIC`/`HIDDEN`, politykę
+porównania `EXACT`/`UNORDERED_ARRAY` i opis celu. `UNORDERED_ARRAY` nie określa
+wszystkich możliwych checkerów: zadania z inną relacją poprawności wymagają rozbudowy
+modelu, a nie wymuszenia `EXACT`.
+
+Szczegóły protokołu, endpointu i ustawień rozumowania są zapisane bez sekretów
+w `generation-requests/<revisionId>.json`. Fingerprint cache obejmuje je oraz
+wersję `TestDataProvider`. Format szkicu pozostaje 1.0; wcześniejsze pliki
+z dostawcą `openai` nadal można odczytać. Wartość `provider` jest identyfikatorem,
+a nie zamkniętym enumem.
+
+Argumenty i oczekiwane wyniki są zapisane jako wartości JSON, co pozwala
+w przyszłości przygotować warianty kodu testów dla różnych języków na podstawie
+tych samych danych. Obecnie `generate` akceptuje wyłącznie `JAVA`, a jedynym
+eksporterem tworzącym kod testów jest `codelobby-java-v1`. `universal-v1`
+zachowuje wspólny JSON. Obsługa kolejnych języków wymaga dalszej implementacji.
+Przyszłe rozwiązania referencyjne powinny być przechowywane oddzielnie i nie
+trafiać do odpowiedzi uczestnika.
+
+Schematy JSON służą zespołowi do walidacji wymiany. Aplikacja używa ścisłej
+deserializacji i własnych kontroli biznesowych, a nie pełnego silnika JSON Schema.
+Schemat odpowiedzi modelu jest osobny i dynamiczny — uwzględnia konkretną sygnaturę
+oraz ograniczony podzbiór JSON Schema wspierany przez dostawcę AI.
+Przy walidacji zewnętrznej zarejestruj oba pliki lokalnie według ich `$id`;
+adresy `codelobby.example` są identyfikatorami, nie opublikowanym hostingiem.
+
+## Statusy
+
+`PASSED`: konkretna kontrola została wykonana i nie wykryła problemu.
+`FAILED`: wykonana kontrola wykryła problem.
+`NOT_RUN`: brak wyniku — nie oznacza poprawności.
+
+Brak `FAILED` nie wystarcza do publikacji. Kontrole semantyczne w tej wersji pozostają
+`NOT_RUN`, a poprawne technicznie szkice nadal wymagają przeglądu.
+
+## Paczka `codelobby-java-v1`
+
+`create-task.json` odwzorowuje `CreateTaskRequest` backendu. Zawiera tytuł,
+opis, trudność i wariant języka z plikami oraz konfiguracją publicznych/ukrytych
+testów. Nie zawiera danych wykonania (`requestId`, `submissionFiles`, kluczy
+wewnętrznych) ani pól, których aktualne DTO backendu nie obsługuje.
+
+`manifest.json` wskazuje profil, stan przeglądu, hash payloadu i powiązany szkic.
+Hash jest SHA-256 kompaktowej serializacji obiektu z posortowanymi wpisami map,
+nie bajtów ładnie sformatowanego pliku. `draft.json` zachowuje tagi i pochodzenie,
+które importer backendu powinien zmapować osobno. Paczka zawiera testy ukryte:
+przekazuj ją zespołowi backendu, nie jako materiał do pobrania przez studentów.
+
+Importer wspólnego katalogu powinien:
+
+1. Rozpoznać wersję formatu i odczytać statusy kontroli.
+2. Wymagać ustalonego procesu przeglądu przed udostępnieniem zadania.
+3. Rozpoznawać źródło po `(provider, sourceId)` i osobno zapisywać rewizje.
+4. Przypisać lokalnego autora/opiekuna katalogu oraz typ `OFFICIAL`.
+5. Zapisać pliki, konfiguracje, tagi i pochodzenie w jednej transakcji.
+6. Zachować niezmienione snapshoty użyte już w lobby.
+
+Ten importer nie jest częścią scrapera. Zmiana kontraktu backendu powinna
+skutkować nowym profilem eksportu oraz testem integracyjnym wspólnym z zespołem.

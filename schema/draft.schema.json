@@ -1,0 +1,252 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codelobby.example/schemas/draft-v1.json",
+  "title": "CodeLobby AI-assisted draft",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "revisionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,239}$"
+    },
+    "original": {
+      "$ref": "problem-v1.json"
+    },
+    "rewrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16000
+        },
+        "examples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "arguments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/value"
+                }
+              },
+              "expected": {
+                "$ref": "#/$defs/value"
+              },
+              "explanation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "arguments",
+              "expected",
+              "explanation"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 5
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+              },
+              "visibility": {
+                "enum": [
+                  "PUBLIC",
+                  "HIDDEN"
+                ]
+              },
+              "arguments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/value"
+                }
+              },
+              "expected": {
+                "$ref": "#/$defs/value"
+              },
+              "comparison": {
+                "enum": [
+                  "EXACT",
+                  "UNORDERED_ARRAY"
+                ]
+              },
+              "purpose": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "visibility",
+              "arguments",
+              "expected",
+              "comparison",
+              "purpose"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "examples",
+        "tests"
+      ]
+    },
+    "generation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "promptVersion": {
+          "type": "string"
+        },
+        "promptSha256": {
+          "type": "string"
+        },
+        "inputSha256": {
+          "type": "string"
+        },
+        "generatedAt": {
+          "type": "string"
+        },
+        "responseId": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "publicTests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "hiddenTests": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 49
+        },
+        "totalTokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "promptVersion",
+        "promptSha256",
+        "inputSha256",
+        "generatedAt",
+        "responseId",
+        "language",
+        "publicTests",
+        "hiddenTests",
+        "totalTokens"
+      ]
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "PASSED",
+                  "FAILED",
+                  "NOT_RUN"
+                ]
+              },
+              "details": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "status",
+              "details"
+            ]
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "checks",
+        "warnings"
+      ]
+    },
+    "reviewStatus": {
+      "const": "NEEDS_REVIEW"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "revisionId",
+    "original",
+    "rewrite",
+    "generation",
+    "validation",
+    "reviewStatus"
+  ],
+  "$defs": {
+    "value": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+/target/
+/work/
+/export/
+/.idea/
+*.iml
+.env
+*.log
+
+/examples/

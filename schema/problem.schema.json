@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://codelobby.example/schemas/problem-v1.json",
+  "title": "CodeLobby source-neutral problem snapshot",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,239}$"
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "sourceId": {
+          "type": "string"
+        },
+        "displayId": {
+          "type": "string"
+        },
+        "slug": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "fetchedAt": {
+          "type": "string"
+        },
+        "contentSha256": {
+          "type": "string"
+        },
+        "usageRights": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "sourceId",
+        "displayId",
+        "slug",
+        "url",
+        "fetchedAt",
+        "contentSha256",
+        "usageRights"
+      ]
+    },
+    "title": {
+      "type": "string"
+    },
+    "difficulty": {
+      "type": "string"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "statementHtml": {
+      "type": "string"
+    },
+    "statementText": {
+      "type": "string"
+    },
+    "contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "METHOD",
+            "UNSUPPORTED"
+          ]
+        },
+        "methodName": {
+          "type": "string"
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "type"
+            ]
+          }
+        },
+        "returnType": {
+          "type": "string"
+        },
+        "constraintsText": {
+          "type": "string"
+        },
+        "sourceMetadataJson": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "methodName",
+        "parameters",
+        "returnType",
+        "constraintsText",
+        "sourceMetadataJson"
+      ]
+    },
+    "starterCode": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "exampleInputsRaw": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "id",
+    "provenance",
+    "title",
+    "difficulty",
+    "tags",
+    "statementHtml",
+    "statementText",
+    "contract",
+    "starterCode",
+    "exampleInputsRaw"
+  ]
+}

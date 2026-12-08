@@ -1,0 +1,2 @@
+pl.codelobby.scraper.ai.gemini.GeminiBackendProvider
+pl.codelobby.scraper.ai.ollama.OllamaBackendProvider
