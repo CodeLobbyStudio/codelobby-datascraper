@@ -3,6 +3,7 @@ package pl.codelobby.scraper.app;
 import pl.codelobby.scraper.ai.GenerationOptions;
 import pl.codelobby.scraper.ai.AiBackendProvider;
 import pl.codelobby.scraper.ai.BackendIdentity;
+import pl.codelobby.scraper.ai.GenerationRejectedException;
 import pl.codelobby.scraper.io.JsonFiles;
 import pl.codelobby.scraper.model.Problem;
 import pl.codelobby.scraper.model.ProblemDraft;
@@ -19,7 +20,7 @@ import java.util.Map;
 
 /** Application service: orchestrates ports; it knows neither GraphQL nor runner payload fields. */
 public final class DraftService {
-    public static final String PROMPT_VERSION = "rewrite-v1";
+    public static final String PROMPT_VERSION = "rewrite-v2";
     private final AiBackendProvider.Backend backend;
     private final TestDataProvider testDataProvider;
     private final ProblemVerifier verifier;
@@ -44,13 +45,14 @@ public final class DraftService {
         if (!Problem.SCHEMA_VERSION.equals(problem.schemaVersion())) throw new IllegalArgumentException("Unsupported source schema");
         String inputHash = json.hash(problem);
         String promptHash = JsonFiles.sha256(instructions.getBytes(StandardCharsets.UTF_8));
-        String fingerprint = json.hash(new Fingerprint(backend.identity(), testDataProvider.cacheIdentity(), inputHash, promptHash, options));
+        String generationContract = backend.enricher().cacheIdentity(problem);
+        String fingerprint = json.hash(new Fingerprint(backend.identity(), generationContract, testDataProvider.cacheIdentity(), inputHash, promptHash, options));
         String revisionId = JsonFiles.safeId(problem.id()) + "-" + fingerprint.substring(0, 16);
         Path target = root.resolve("drafts").resolve(revisionId + ".json");
         json.write(root.resolve("generation-requests").resolve(revisionId + ".json"),
                 Map.of("promptVersion", PROMPT_VERSION, "instructions", instructions, "options", options,
                         "inputSha256", inputHash, "promptSha256", promptHash, "backend", backend.identity(),
-                        "testDataProvider", testDataProvider.cacheIdentity()));
+                        "testDataProvider", testDataProvider.cacheIdentity(), "generationContract", generationContract));
         if (Files.exists(target)) {
             ProblemDraft cached = json.read(target, ProblemDraft.class);
             if (!cached.generation().inputSha256().equals(inputHash) || !cached.original().equals(problem)
@@ -63,7 +65,18 @@ public final class DraftService {
             if (verifier.verify(cached).hasFailures()) throw new IOException("Cached draft failed structural validation");
             return new Outcome(target, true);
         }
-        var result = backend.enricher().enrich(problem, options, instructions);
+        Path attempt = root.resolve("ai-attempts").resolve(revisionId).resolve(java.util.UUID.randomUUID() + ".json");
+        pl.codelobby.scraper.ai.ProblemEnricher.Result result;
+        try {
+            result = backend.enricher().enrich(problem, options, instructions);
+        } catch (GenerationRejectedException rejected) {
+            json.write(attempt, rejected.audit());
+            json.write(root.resolve("rejected").resolve(revisionId + ".generation.json"),
+                    Map.of("revisionId", revisionId, "inputSha256", inputHash, "stage", rejected.stage(),
+                            "error", rejected.getMessage(), "attempt", root.relativize(attempt).toString()));
+            throw rejected;
+        }
+        json.write(attempt, result.rawResponse());
         json.write(root.resolve("ai-responses").resolve(revisionId + ".json"), result.rawResponse());
         var rewrite = new ProblemDraft.Rewrite(result.rewrite().title(), result.rewrite().statement(), result.rewrite().examples(),
                 testDataProvider.provide(problem, result.rewrite(), options));
@@ -83,7 +96,7 @@ public final class DraftService {
         return new Outcome(target, false);
     }
 
-    private record Fingerprint(BackendIdentity backend, String testDataProvider, String inputHash,
+    private record Fingerprint(BackendIdentity backend, String generationContract, String testDataProvider, String inputHash,
                                String promptHash, GenerationOptions options) {}
     public record Outcome(Path path, boolean cached) {}
 }

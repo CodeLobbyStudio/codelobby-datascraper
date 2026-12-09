@@ -1,0 +1,11 @@
+Return only examples and tests. The editorial title and statement are already fixed by the application.
+Produce 1..5 examples with input vectors different from all original examples and from each other.
+The application supplies testAssignments with fixed IDs, visibility and required coverage goals.
+Return tests as an OBJECT keyed by EVERY assigned test ID. Each value contains only arguments, expected, comparison and purpose.
+Do not return id, visibility or coverageIds inside those values, and do not invent, omit or rename test IDs.
+For each assignment read its goal's rule AND rationale and construct an input that actually exercises that goal.
+Assignments are obligations, not proof: do not satisfy them by labelling unrelated input. Every test input must be distinct.
+Use the exact original parameter names and carefully check expected values against the ORIGINAL specification.
+Include rule violations independent of incidental properties such as length, and valid boundary cases where admissible.
+EXACT is allowed only when exact equality expresses all valid answers. Use UNORDERED_ARRAY only for applicable arrays.
+If the schema cannot express valid evaluation, return no tests; do not change evaluation rules to fit the exporter.

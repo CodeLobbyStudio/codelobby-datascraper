@@ -53,7 +53,8 @@ modelu, a nie wymuszenia `EXACT`.
 
 Szczegóły protokołu, endpointu i ustawień rozumowania są zapisane bez sekretów
 w `generation-requests/<revisionId>.json`. Fingerprint cache obejmuje je oraz
-wersję `TestDataProvider`. Format szkicu pozostaje 1.0; wcześniejsze pliki
+wersję `TestDataProvider` oraz kontrakt generatora obejmujący prompty etapów i schematy.
+Format szkicu pozostaje 1.0; wcześniejsze pliki
 z dostawcą `openai` nadal można odczytać. Wartość `provider` jest identyfikatorem,
 a nie zamkniętym enumem.
 
@@ -105,3 +106,16 @@ Importer wspólnego katalogu powinien:
 
 Ten importer nie jest częścią scrapera. Zmiana kontraktu backendu powinna
 skutkować nowym profilem eksportu oraz testem integracyjnym wspólnym z zespołem.
+
+## Audyt etapów AI
+
+Nowe `ai-responses` i `ai-attempts` zawierają obiekt `pipelineVersion: quality-v2`
+z listą `stages`. Każdy etap ma nazwę, żądanie bez nagłówków oraz otrzymaną odpowiedź.
+Etapy to `editorial`, `coverage`, `cases` i `review`. Plan pokrycia, programowe `testAssignments` i rozwinięte przypisania
+`coverageIds` pozostają w audycie; nie zmieniają DTO CodeLobby ani neutralnych testów.
+
+`reviewOpinion` zawiera oceny modelu, a nie wyniki wykonania kodu. Status audytu
+`ACCEPTED_FOR_HUMAN_REVIEW` nie zmienia `reviewStatus` szkicu z `NEEDS_REVIEW`.
+Po odrzuceniu nie ma szkicu w `drafts/`; raport `.generation.json` wskazuje audyt próby.
+Starsze pliki odpowiedzi dostawców i szkice nadal można przeglądać, weryfikować
+strukturalnie i eksportować. Nowe `generate` nie używa starego klucza cache.
