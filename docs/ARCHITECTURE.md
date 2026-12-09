@@ -54,10 +54,10 @@ typów i nazw parametrów; model zwraca nazwane argumenty, a adapter układa je
 w kolejności sygnatury. Eksporter dołącza `contract.constraintsText` wyodrębnione
 z odpowiedzi źródłowej podczas normalizacji.
 
-Obecna konwersja HTML może utracić zapis matematyczny, np. zmienić
-`10<sup>4</sup>` w `104` w `statementText` i `constraintsText`. Jest to znany błąd
-normalizatora, występujący przed wywołaniem AI. Pełny `statementHtml` pozostaje
-zachowany, dlatego ograniczenia w szkicu i eksporcie wymagają porównania z oryginałem.
+`HtmlText` tworzy obie projekcje tekstowe z kopii DOM. Potęgi i indeksy zapisuje
+jako `^(...)` i `_(...)`, rozdziela bloki i zachowuje wcięcia kodu. Pełny
+`statementHtml` pozostaje niezmieniony. To konwersja ograniczonego podzbioru HTML,
+nie pełny renderer matematyki, dlatego nadal należy porównywać wynik z oryginałem.
 
 `RewriteCodec` przekazuje modelowi pełny `statementHtml`, kontrakt, tytuł,
 trudność, tagi i wejścia przykładów oraz wymagania generowania. `statementText`

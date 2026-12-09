@@ -13,17 +13,18 @@ Schemat: `schema/problem.schema.json`.
 - `exampleInputsRaw`: źródłowy format przykładów, bez obietnicy gotowych expected values.
 
 `constraintsText` jest tekstem wyodrębnionym heurystycznie z sekcji ograniczeń,
-nie wykonywalnym językiem warunków. Obecna konwersja HTML ma znany błąd:
-`10<sup>4</sup>` może zostać zapisane jako `104` zamiast `10^4`.
-Problem dotyczy zarówno `constraintsText`, jak i `statementText`. Ograniczenia
-w znormalizowanym JSON-ie i eksporcie trzeba porównać z zachowanym `statementHtml`.
+nie wykonywalnym językiem warunków. Wspólny konwerter `HtmlText` zachowuje
+potęgi jako `^(...)`, a indeksy jako `_(...)`, np. `10<sup>4</sup>` daje
+`10^(4)`, a `a<sub>i+1</sub>` daje `a_(i+1)`. Oddziela bloki i elementy list
+oraz zachowuje wcięcia kodu. Nie jest pełnym rendererem MathML ani LaTeX.
+Ograniczenia w znormalizowanym JSON-ie i eksporcie nadal należy porównać
+z zachowanym `statementHtml`, który pozostaje niezmieniony.
 Pełne wymagania mogą występować również poza sekcją constraints. API może nie
 udostępniać wszystkich informacji potrzebnych do samodzielnego oceniania.
 
 Obecny `RewriteCodec` przekazuje modelowi tytuł, trudność, tagi, pełny
 `statementHtml`, `contract` i `exampleInputsRaw` oraz wymagania generowania.
-Kontrakt zawiera również wyodrębnione `constraintsText`, które może być obarczone
-powyższym błędem. Szablony `starterCode` i metadane pochodzenia pozostają
+Kontrakt zawiera również wyodrębnione `constraintsText`. Szablony `starterCode` i metadane pochodzenia pozostają
 w snapshocie, ale nie są częścią tego wejścia do AI.
 
 Typy obsługiwane przez generowanie: `integer`/`int`, `long`, `boolean`, `double`,

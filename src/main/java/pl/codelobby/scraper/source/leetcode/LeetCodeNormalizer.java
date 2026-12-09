@@ -6,6 +6,7 @@ import org.jsoup.nodes.Element;
 import pl.codelobby.scraper.io.JsonFiles;
 import pl.codelobby.scraper.model.Problem;
 import pl.codelobby.scraper.source.ProblemNormalizer;
+import pl.codelobby.scraper.source.HtmlText;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
@@ -48,7 +49,7 @@ public final class LeetCodeNormalizer implements ProblemNormalizer {
                 new Problem.Provenance("leetcode", id, q.path("questionFrontendId").asText(""), slug,
                         "https://leetcode.com/problems/" + slug + "/", Instant.now(clock).toString(), json.hash(q), "NOT_ESTABLISHED"),
                 required(q, "title"), required(q, "difficulty").toUpperCase(java.util.Locale.ROOT),
-                tags, html, Jsoup.parse(html).wholeText(), contract, snippets,
+                tags, html, HtmlText.fromHtml(html), contract, snippets,
                 q.path("exampleTestcases").asText(q.path("sampleTestCase").asText("")));
     }
 
@@ -61,7 +62,7 @@ public final class LeetCodeNormalizer implements ProblemNormalizer {
                     block = heading.parent();
                 Element next = block.nextElementSibling();
                 if (next != null && next.tagName().equals("ul"))
-                    return String.join("\n", next.select("li").stream().map(Element::text).toList());
+                    return String.join("\n", next.select("li").stream().map(HtmlText::fromElement).toList());
             }
         }
         return ""; // Absence is explicit; no constraints are invented by the normalizer.

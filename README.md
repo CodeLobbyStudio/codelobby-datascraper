@@ -386,9 +386,9 @@ więc nie jest paczką przeznaczoną do udostępnienia studentom.
 
 ## Ograniczenia i znane błędy
 
-1. **Utrata zapisu matematycznego przy normalizacji HTML.** Obecna konwersja może
-   zmienić `10<sup>4</sup>` w `104` w `statementText` i `constraintsText`. Oryginalny
-   HTML jest zachowany. Ograniczenia w eksporcie trzeba porównać z oryginałem.
+1. **Konwersja matematyki ma ograniczony zakres.** `sup` i `sub` są zachowywane
+   jako `^(...)` i `_(...)`, np. `10<sup>4</sup>` daje `10^(4)`. Konwerter
+   nie interpretuje dowolnego MathML ani LaTeX; oryginalny HTML pozostaje nadrzędny.
 2. **Model może zmienić znaczenie opisu.** W lokalnej próbie model zwrócił opis
    liczb doskonałych dla zadania o nawiasach. JSON Schema nie wykrywa takiej rozbieżności.
 3. **Poprawne pojedyncze testy mogą tworzyć słaby zestaw.** Nie ma automatycznej
@@ -404,6 +404,11 @@ więc nie jest paczką przeznaczoną do udostępnienia studentom.
 W tej wersji nie ma generatora danych testowych opartego na rozwiązaniu referencyjnym.
 `TestDataProvider` pozostawia możliwość dodania innego źródła w przyszłości;
 jedyna produkcyjna implementacja korzysta z testów zaproponowanych przez AI.
+
+Starsze snapshoty z błędnym `104` można poprawić, uruchamiając ponownie `fetch`
+dla tego samego sluga i katalogu, bez `--refresh`. Normalizacja zostanie wykonana
+z zachowanego raw bez wywołania LeetCode. Zmiana tekstu zmienia fingerprint wejścia
+AI; stare szkice i eksporty pozostają niezmienione i trzeba je wygenerować ponownie.
 
 ## Rozwiązywanie problemów
 

@@ -17,6 +17,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LeetCodeTest {
     private final JsonFiles json = new JsonFiles();
+    @Test void preservesMathInBothTextProjectionsAndKeepsOriginalHtml() throws Exception {
+        var response = (ObjectNode) TestFixtures.leetcodeResponse(json);
+        String html = "<p>Use a<sub>i</sub> and 10<sup>4</sup>.</p><p><strong>Constraints:</strong></p>"
+                + "<ul><li><code>1 &lt;= n &lt;= 10<sup>4</sup></code></li><li>a<sub>i</sub> &lt; 2<sup>31</sup></li></ul>";
+        ((ObjectNode) response.path("data").path("question")).put("content", html);
+        var problem = new LeetCodeNormalizer(json, Clock.systemUTC()).normalize(response);
+        assertEquals(html, problem.statementHtml());
+        assertTrue(problem.statementText().contains("Use a_(i) and 10^(4)."));
+        assertEquals("1 <= n <= 10^(4)\na_(i) < 2^(31)", problem.contract().constraintsText());
+    }
     @Test void preservesSourceAndExtractsSignatureAndConstraints() throws Exception {
         var response = TestFixtures.leetcodeResponse(json);
         var normalizer = new LeetCodeNormalizer(json, Clock.fixed(Instant.parse("2026-01-02T00:00:00Z"), ZoneOffset.UTC));
