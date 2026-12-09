@@ -138,7 +138,7 @@ z `v1beta` nie zmienia konfiguracji generatora ani cache.
 `HttpApiException` udostępnia status HTTP i ograniczony komunikat z wybranych
 pól błędu. Maskuje nagłówki uwierzytelniające i usuwa znaki sterujące; nie
 udostępnia surowego body ani dodatkowych pól odpowiedzi. Jest to diagnostyka,
-nie polityka retry. Generowanie nadal wykonuje jedną próbę.
+nie polityka retry. Każdy etap generowania nadal wykonuje jedną próbę HTTP.
 
 ### Źródła testów — punkt rozszerzenia
 
@@ -195,3 +195,20 @@ ani generowania testów dla wszystkich języków. Nie są również zapisywane w
 nieprawidłowe odpowiedzi dostawcy AI: odmowy nie są zapisywane, a błędy HTTP
 pokazują tylko ograniczone, oczyszczone pola diagnostyczne bez surowego body.
 `generation-requests` pozwala zidentyfikować żądanie do ponowienia.
+
+## Wieloetapowe generowanie AI
+
+`StructuredModel` jest portem pojedynczej odpowiedzi według schematu. Adaptery
+Gemini i Ollama implementują go obok zachowanego bezpośredniego `ProblemEnricher`.
+Fabryki produkcyjne składają klienta z `StagedProblemEnricher`: redakcja, plan
+pokrycia, przypadki, recenzja. Logika etapów jest wspólna dla dostawców.
+
+To Pipeline z małymi kontraktami etapów oraz Adapter dla protokołów. Dopiero
+aplikacja, a nie model, łączy opis z przypadkami i podejmuje decyzję o odrzuceniu.
+`FAIL`, `UNCERTAIN`, brak celu pokrycia lub rozpoznane powtórzenie przykładu
+nie tworzą zaakceptowanego szkicu. Model nie nadaje statusu gotowości do publikacji.
+
+`ProblemEnricher.cacheIdentity` obejmuje dla tego przebiegu wersję, prompty i schematy.
+`DraftService` zapisuje osobne próby po UUID, a `GenerationRejectedException`
+przenosi audyt ukończonych etapów. API key nie należy do żadnego z tych obiektów.
+Generator oparty na rozwiązaniu referencyjnym pozostaje niezrealizowany.

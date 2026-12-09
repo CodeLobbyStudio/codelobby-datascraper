@@ -1,0 +1,7 @@
+Return a coverage plan only. Derive goals from the ORIGINAL specification, not from assumptions in the rewritten text.
+Each goal has a unique ASCII id, the rule being checked, and a rationale explaining a likely implementation mistake.
+Write a self-contained rule or scenario, not only a number referring to a source list. Avoid redundant goals.
+Use between 1 and min(12, requested total test count) goals. Each goal must be testable with admissible inputs.
+Include ordinary correct cases, admissible boundaries and independent violations of each rule when such cases exist.
+Avoid superficial correlations: invalid cases must not all differ from valid cases merely in length parity or size.
+Do not invent invalid-input tests outside constraints. Do not calculate test values or provide reference code.

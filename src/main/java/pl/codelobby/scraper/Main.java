@@ -178,7 +178,7 @@ public final class Main implements Runnable {
             var json = new JsonFiles();
             Problem problem = json.read(input, Problem.class);
             String prompt;
-            try (var stream = Main.class.getResourceAsStream("/prompts/rewrite-v1.txt")) {
+            try (var stream = Main.class.getResourceAsStream("/prompts/" + DraftService.PROMPT_VERSION + ".txt")) {
                 if (stream == null) throw new IOException("Bundled prompt missing");
                 prompt = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
             }
@@ -195,7 +195,7 @@ public final class Main implements Runnable {
                 var configuredBackend = provider.configure(settings, transport, json, parent.environment);
                 var result = new DraftService(configuredBackend, verifier(json), json, Clock.systemUTC()).generate(problem, options, prompt, output);
                 System.out.println((result.cached() ? "Reused: " : "Generated: ") + result.path());
-                System.out.println("NEEDS_REVIEW: semantic equivalence, constraints and expected results were NOT checked.");
+                System.out.println("NEEDS_REVIEW: AI review is advisory; semantics, constraints and expected results were not independently verified.");
                 return 0;
             }
         }

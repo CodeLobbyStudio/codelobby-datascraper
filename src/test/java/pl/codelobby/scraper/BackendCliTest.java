@@ -47,8 +47,10 @@ class BackendCliTest {
     @Test void defaultIsHydrogenAndMissingKeyDoesNotFallBackToOpenAi() throws Exception {
         Path input = root.resolve("input.json"); json.write(input, TestFixtures.problem());
         // Even a configured old OpenAI key must not select or call that service.
-        assertEquals(1, Main.commandLine(BackendRegistry.discover(), name -> "OPENAI_API_KEY".equals(name) ? "not-used" : null)
-                .execute("generate", "--input", input.toString(), "--output", root.toString()));
+        var cli = Main.commandLine(BackendRegistry.discover(), name -> "OPENAI_API_KEY".equals(name) ? "not-used" : null);
+        var errors = new java.io.StringWriter(); cli.setErr(new java.io.PrintWriter(errors));
+        assertEquals(1, cli.execute("generate", "--input", input.toString(), "--output", root.toString()));
+        assertTrue(errors.toString().contains("Set GEMINI_API_KEY"));
         try (var files = Files.list(root.resolve("generation-requests"))) {
             var request = json.read(files.findFirst().orElseThrow(), com.fasterxml.jackson.databind.JsonNode.class);
             assertEquals("gemini", request.path("backend").path("provider").asText());
@@ -62,9 +64,16 @@ class BackendCliTest {
         var provider = new pl.codelobby.scraper.ai.gemini.GeminiBackendProvider();
         var configured = provider.configure(new BackendSettings("default", java.net.URI.create("http://localhost:11434")),
                 (u,h,b) -> { fail(); return null; }, json, name -> null);
-        ProblemEnricher fake = (p,o,i) -> new ProblemEnricher.Result(TestFixtures.rewrite(json), "fixture", "gemini-4-hydrogen", 0, json.tree("{}"));
+        ProblemEnricher fake = new ProblemEnricher() {
+            public String cacheIdentity(pl.codelobby.scraper.model.Problem p) throws java.io.IOException {
+                return configured.enricher().cacheIdentity(p);
+            }
+            public Result enrich(pl.codelobby.scraper.model.Problem p, pl.codelobby.scraper.ai.GenerationOptions o, String i) throws java.io.IOException {
+                return new Result(TestFixtures.rewrite(json), "fixture", "gemini-4-hydrogen", 0, json.tree("{}"));
+            }
+        };
         String prompt;
-        try (var stream = Main.class.getResourceAsStream("/prompts/rewrite-v1.txt")) {
+        try (var stream = Main.class.getResourceAsStream("/prompts/" + pl.codelobby.scraper.app.DraftService.PROMPT_VERSION + ".txt")) {
             prompt = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         }
         new pl.codelobby.scraper.app.DraftService(new AiBackendProvider.Backend(configured.identity(), fake),

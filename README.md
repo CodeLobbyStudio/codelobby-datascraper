@@ -24,7 +24,7 @@ Znane problemy opisano w sekcji [Ograniczenia i znane błędy](#ograniczenia-i-z
 Przepływ danych:
 
 ```text
-LeetCode GraphQL → odpowiedź źródłowa → Problem JSON → AI → ProblemDraft JSON → eksport
+LeetCode GraphQL → odpowiedź źródłowa → Problem JSON → redakcja → plan → testy → recenzja AI → szkic → eksport
 ```
 
 Scraper nie uruchamia rozwiązań studentów i nie wykonuje importu do bazy danych.
@@ -110,6 +110,13 @@ Powstaną między innymi `raw/leetcode/valid-parentheses.json`,
 Zachowaj ten sam terminal dla kolejnych poleceń, aby zmienna `SCRAPER_RUN` była dostępna.
 
 ### 3. Generowanie szkicu i propozycji testów
+
+Nowy przebieg wykonuje kolejno cztery niezależne żądania do wybranego modelu:
+redakcję opisu, plan pokrycia reguł, przykłady i testy oraz recenzję całej propozycji.
+Recenzent otrzymuje oryginalną specyfikację. `FAIL` lub `UNCERTAIN` odrzuca próbę;
+nie powstaje wtedy szkic w `drafts/`. Wynik `PASS` dopuszcza wyłącznie szkic do
+przeglądu człowieka i nie stanowi dowodu poprawności.
+
 
 ```bash
 java -jar target/codelobby-scraper.jar generate \
@@ -269,9 +276,30 @@ Pozostałe ustawienia `generate`:
 | `--prompt-file` | Brak | Dodatkowe wymagania redakcyjne, plik do 32 000 bajtów |
 
 Dodatkowy prompt jest dopisywany do stałych wymagań zachowania semantyki.
-Program nie wykonuje automatycznego przełączenia dostawcy ani modelu. Generowanie
-wykonuje jedną próbę HTTP; limit tokenów nie jest limitem wydatków konta.
+Program nie wykonuje automatycznego przełączenia dostawcy ani modelu. Każdy z czterech
+etapów wykonuje jedną próbę HTTP; timeout i limit tokenów dotyczą pojedynczego etapu.
+Pełna generacja może zatem wykonać cztery wywołania i zużyć cztery budżety wyjścia.
+W Gemini wszystkie wywołania podlegają limitom i rozliczeniom projektu.
+Limit tokenów nie jest limitem wydatków konta.
 HTTP bez TLS jest dozwolone tylko dla `localhost` i `127.0.0.1`; inny host wymaga HTTPS.
+
+### Ustawienia losowania Ollama
+
+Adapter jawnie przesyła poniższe parametry. Są to wartości startowe dla Qwen3
+z rozumowaniem; dla innych modeli należy je dobrać według ich dokumentacji.
+
+| Zmienna środowiskowa scrapera | Domyślnie |
+| --- | --- |
+| `SCRAPER_OLLAMA_TEMPERATURE` | `0.6` |
+| `SCRAPER_OLLAMA_TOP_P` | `0.95` |
+| `SCRAPER_OLLAMA_TOP_K` | `20` |
+| `SCRAPER_OLLAMA_MIN_P` | `0` |
+| `SCRAPER_OLLAMA_SEED` | `42` |
+
+Parametry są zapisane bez sekretów w tożsamości backendu i uczestniczą w cache.
+Seed ułatwia porównywanie prób, ale nie gwarantuje identycznych wyników na różnych
+wersjach Ollama, modelu i sprzętu. Digest modelu nie jest obecnie automatycznie
+pobierany; po podmianie wag pod tym samym tagiem użyj nowego katalogu wyjściowego.
 
 ### Pobieranie katalogu
 
@@ -301,17 +329,23 @@ work/<przebieg>/
 ├── normalized/leetcode-<id>.json        # Problem, schemaVersion 1.0
 ├── fetch-report.json                   # raport bieżącego pobierania
 ├── generation-requests/<rewizja>.json   # prompt, opcje, backend i hashe, bez klucza
-├── ai-responses/<rewizja>.json          # odpowiedź po odczytaniu wyniku modelu
+├── ai-responses/<rewizja>.json          # audyt ukończonego przebiegu AI
+├── ai-attempts/<rewizja>/<UUID>.json    # osobny audyt każdej zakończonej lub odrzuconej próby
 ├── drafts/<rewizja>.json                # ProblemDraft po kontroli strukturalnej
 └── rejected/<rewizja>.json              # szkic odrzucony przez kontrolę strukturalną
 ```
 
-Nie wszystkie katalogi powstają w każdym przebiegu. Odmowy, błędy HTTP i odpowiedzi,
-których nie udało się odczytać jako wymaganego wyniku, nie są zapisywane w `ai-responses`.
+Nie wszystkie katalogi powstają w każdym przebiegu. `ai-attempts` zapisuje żądania
+etapów (bez nagłówków uwierzytelniających), uzyskane odpowiedzi i opinię recenzenta.
+Odrzucona próba ma skrócony raport `rejected/<rewizja>.generation.json` wskazujący
+konkretny audyt. Poprzednie próby nie są nadpisywane. Błąd HTTP nie zapisuje surowego
+body dostawcy. Awaria procesu lub przerwanie mogą nastąpić przed zapisem audytu;
+nie jest to transakcyjny dziennik każdego wysłanego żądania.
 
 Ponowne `fetch` korzysta z odpowiedzi źródłowej i ponownie wykonuje normalizację.
 `generate` używa zapisanego szkicu, jeżeli zgadza się fingerprint oryginału, promptu,
-backendu i opcji. Odczyt cache nie wymaga działającego modelu ani klucza API.
+backendu, opcji i kontraktu generatora (wersja, prompty etapów i schematy).
+Odczyt cache nie wymaga działającego modelu ani klucza API.
 
 - Identyczne `generate` nie jest kolejną niezależną próbą AI.
 - Do osobnego eksperymentu wybierz nowy katalog wyjściowy; zmiana promptu lub opcji także zmienia rewizję.
@@ -333,7 +367,7 @@ Dane do przekazania zespołowi przygotowuje się osobno; klucze pozostają poza 
 | Równoważność oryginalnego i przeredagowanego opisu | `NOT_RUN` |
 | Spełnienie zakresów i warunków wejściowych | `NOT_RUN` |
 | Matematyczna poprawność oczekiwanych wyników | `NOT_RUN` |
-| Pokrycie reguł zadania i wykrywanie błędnych rozwiązań | Brak automatycznej kontroli |
+| Pokrycie reguł zadania i wykrywanie błędnych rozwiązań | Plan i opinia AI; bez wykonania błędnych rozwiązań |
 | Kompilacja i wykonanie wygenerowanego zadania w runnerze | `NOT_RUN` |
 
 `PASSED` oznacza powodzenie konkretnej wykonanej kontroli, `FAILED` wykryty błąd,
@@ -389,11 +423,16 @@ więc nie jest paczką przeznaczoną do udostępnienia studentom.
 1. **Konwersja matematyki ma ograniczony zakres.** `sup` i `sub` są zachowywane
    jako `^(...)` i `_(...)`, np. `10<sup>4</sup>` daje `10^(4)`. Konwerter
    nie interpretuje dowolnego MathML ani LaTeX; oryginalny HTML pozostaje nadrzędny.
-2. **Model może zmienić znaczenie opisu.** W lokalnej próbie model zwrócił opis
-   liczb doskonałych dla zadania o nawiasach. JSON Schema nie wykrywa takiej rozbieżności.
-3. **Poprawne pojedyncze testy mogą tworzyć słaby zestaw.** Nie ma automatycznej
-   oceny różnorodności przypadków ani tego, czy zestaw odrzuca błędne rozwiązania.
-4. **Nowe przykłady mogą powielać źródłowe.** Obecnie nie ma kontroli takich powtórzeń.
+2. **Model może zmienić znaczenie opisu.** Redakcja i generowanie przypadków są
+   oddzielone; etap testów nie może nadpisać opisu. Osobna recenzja AI odrzuca
+   wykryte rozbieżności i niepewność, ale może się pomylić. Nadal wymagany jest przegląd.
+3. **Poprawne pojedyncze testy mogą tworzyć słaby zestaw.** Model przygotowuje plan,
+   aplikacja z góry przypisuje cele do testów i wymaga danych dla każdego ID. Odrzuca powtórzone
+   wejścia. Recenzent ocenia rzeczywiste pokrycie. Nie jest to wykonanie testów ani
+   dowód odrzucania wszystkich błędnych rozwiązań.
+4. **Format przykładów źródłowych bywa niejednoznaczny.** Dla wejść będących
+   sekwencją wartości JSON aplikacja odrzuca powtórzone przykłady. Nieznane formaty
+   pozostają do oceny recenzenta i człowieka; parser nie zgaduje ich znaczenia.
 5. **Brak niezależnej kontroli expected values i wykonania w runnerze.** Wszystkie
    wygenerowane wyniki są propozycją modelu. Kod testów powstaje z tych danych,
    ale ich poprawność semantyczna nie jest przez to potwierdzana.
@@ -447,6 +486,8 @@ Weryfikatory składa `CompositeProblemVerifier`. Playwright i SDK dostawców AI
 nie są zależnościami tej wersji.
 
 Dokumentacja:
+
+- [Etapy generowania i interpretacja recenzji AI](docs/AI_QUALITY.md)
 
 - [Architektura, wzorce i dodawanie adapterów](docs/ARCHITECTURE.md)
 - [Format danych i kontrakt integracyjny](docs/DATA_FORMAT.md)

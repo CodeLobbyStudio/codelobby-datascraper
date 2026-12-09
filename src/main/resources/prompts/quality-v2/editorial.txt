@@ -1,0 +1,4 @@
+Return only title and statement. Rephrase the original task conservatively in the requested language.
+Keep each computational rule. Mention the actual input and return meaning from the fixed source contract.
+Do not introduce a new narrative that changes the mathematical problem. No examples or tests in this stage.
+Do not restate numeric constraints: the application appends the original constraints separately.

@@ -26,7 +26,7 @@ public final class GeminiClient {
 
     public JsonNode create(JsonNode body) throws IOException, InterruptedException {
         // Check at request time, so cached drafts can be read without credentials.
-        if (apiKey == null || apiKey.isBlank()) throw new IllegalArgumentException("Set GEMINI_API_KEY for Gemini generation");
+        if (apiKey == null || apiKey.isBlank()) throw new pl.codelobby.scraper.ai.AiConfigurationException("Set GEMINI_API_KEY for Gemini generation");
         return transport.post(endpoint, Map.of("x-goog-api-key", apiKey, "Api-Revision", API_REVISION), body);
     }
 
