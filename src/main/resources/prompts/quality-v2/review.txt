@@ -11,5 +11,7 @@ Check every assigned input against its obligation, including words such as ONLY,
 Try simple WRONG strategies (constant output, input size/parity, counts without ordering, checking only endpoints).
 If a wrong strategy is likely to pass every provided test although an original example disproves it, mark coverage FAIL.
 examplesNovel: examples do not reuse original input vectors.
+Check against exampleNovelty.forbiddenExampleArguments when available. The application may have omitted duplicate presentation examples.
+Review every remaining example and every test; selection of examples is not semantic verification.
 Use UNCERTAIN if you cannot substantiate a check. Only all PASS with an empty issues list admits a draft for HUMAN review.
 Do not claim code execution, proof of equivalence or publication readiness. Do not provide runnable reference solutions.

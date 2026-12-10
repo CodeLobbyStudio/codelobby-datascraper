@@ -56,7 +56,7 @@ class CodeLobbyJavaExporterTest {
                 .readValue(folder.resolve("create-task.json").toFile());
         assertNull(payload.languages().getFirst().javaHiddenTests());
         var tests = payload.languages().getFirst().files().getLast().content();
-        assertTrue(tests.contains("(Object) new String[]"));
+        assertTrue(tests.contains("(Object) (new String[]"));
         compileFixtureFiles(payload.languages().getFirst().files());
     }
     @Test void rejectsCodeInjectionThroughSourceIdentifiersAndUnsupportedTypes() {
@@ -64,6 +64,23 @@ class CodeLobbyJavaExporterTest {
         assertThrows(IllegalArgumentException.class, () -> JavaValues.identifier("class"));
         assertThrows(IllegalArgumentException.class, () -> JavaValues.type("integer[][]"));
         assertThrows(IllegalArgumentException.class, () -> JavaValues.type("ListNode"));
+    }
+
+    @Test void negativeScalarArgumentsIncludingMinimumIntegersCompile() throws Exception {
+        var base = TestFixtures.problem();
+        var problem = new Problem(base.schemaVersion(), base.id(), base.provenance(), base.title(), base.difficulty(), base.tags(),
+                base.statementHtml(), base.statementText(), new Problem.Contract("METHOD", "classify", List.of(
+                new Problem.Parameter("value", "integer"), new Problem.Parameter("distance", "long"),
+                new Problem.Parameter("temperature", "double")), "boolean", "Synthetic scalar boundaries", "{}"), Map.of(), "");
+        var args = List.of(json.tree("-2147483648"), json.tree("-9223372036854775808"), json.tree("-0.5"));
+        var rewrite = new ProblemDraft.Rewrite("Scalar arguments", "Synthetic fixture",
+                List.of(new ProblemDraft.Example(args, json.tree("true"), "Boundary values")),
+                List.of(new ProblemDraft.TestCase("p1", ProblemDraft.Visibility.PUBLIC, args, json.tree("true"), ProblemDraft.Comparison.EXACT, "Boundary"),
+                        new ProblemDraft.TestCase("h1", ProblemDraft.Visibility.HIDDEN,
+                                List.of(json.tree("-1"), json.tree("-2"), json.tree("-0.0")), json.tree("true"), ProblemDraft.Comparison.EXACT, "Negative scalars")));
+        Path folder = new CodeLobbyJavaExporter(json).export(TestFixtures.draft(json, problem, rewrite), root);
+        var payload = json.read(folder.resolve("create-task.json"), CodeLobbyJavaExporter.Task.class);
+        compileFixtureFiles(payload.languages().getFirst().files());
     }
 
     private void compileFixtureFiles(List<CodeLobbyJavaExporter.TaskFile> files) throws IOException {

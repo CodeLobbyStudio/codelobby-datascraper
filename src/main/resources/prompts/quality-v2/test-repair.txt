@@ -1,0 +1,10 @@
+Return only the complete tests object specified by the schema. This is the single test correction after a negative review.
+Read testRepairFeedback.checks and testRepairFeedback.issues together with the ORIGINAL statement, constraints and contract.
+The reviewer may be mistaken: verify its claims against the original specification before changing any expected result.
+Fix incorrect inputs, expected values, explanations in test purposes and missing actual coverage identified by that review.
+If an input does not exercise its assigned goal, choose a different admissible input and determine its correct expected result.
+Use the SAME testAssignments, IDs, argument names, types and requested comparison semantics. Return every required test ID exactly once.
+Keep unaffected tests unchanged unless a change is necessary to preserve unique inputs or fulfill an assigned goal.
+Every test input must be unique and within the original constraints. Recheck the whole corrected suite for consistency.
+Do not return or modify title, statement, presentation examples, coverage plan, assignments or review verdicts.
+The application preserves those fields and will submit the corrected suite to a separate review. Do not claim execution or proof.

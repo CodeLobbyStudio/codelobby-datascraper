@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "backend": "ollama",
+  "model": "qwen3:14b",
+  "thinkingLevel": "default",
+  "ollamaUrl": "http://127.0.0.1:11434",
+  "locale": "pl",
+  "language": "JAVA",
+  "publicTests": 3,
+  "hiddenTests": 7,
+  "maxOutputTokens": 12000,
+  "requestTimeoutSeconds": 900,
+  "requestIntervalMs": 1500,
+  "caseRepairAttempts": 1,
+  "reviewRepairAttempts": 1
+}

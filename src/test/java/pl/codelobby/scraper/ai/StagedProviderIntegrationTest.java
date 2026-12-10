@@ -78,6 +78,32 @@ class StagedProviderIntegrationTest {
     }
 
     private JsonTransport transport(String provider, List<String> seen, boolean reject) {
+        return transport(provider, seen, reject, false);
+    }
+
+    @Test void bothProvidersRepairTestsAndCacheOnlyTheRereviewedDraft() throws Exception {
+        for (String id : List.of("gemini", "ollama")) {
+            var seen = new ArrayList<String>();
+            var configured = BackendRegistry.discover().require(id).configure(
+                    new BackendSettings("default", URI.create("http://localhost:11434"), 0, 1),
+                    transport(id, seen, false, true), json,
+                    name -> "GEMINI_API_KEY".equals(name) ? "test-secret-key" : null);
+            var service = new DraftService(configured, new BasicProblemVerifier(json), json, Clock.systemUTC());
+            Path folder = root.resolve(id + "-repair");
+            var result = service.generate(TestFixtures.problem(), options, "preserve", folder);
+            assertEquals(List.of("editorial", "coverage", "cases", "review", "test-repair", "review"), seen);
+            assertTrue(service.generate(TestFixtures.problem(), options, "preserve", folder).cached());
+            assertEquals(6, seen.size());
+            var draft = json.read(result.path(), ProblemDraft.class);
+            assertEquals(1, draft.rewrite().tests().get(1).expected().asInt());
+            assertEquals("NEEDS_REVIEW", draft.reviewStatus());
+            String audit = Files.readString(folder.resolve("ai-responses").resolve(draft.revisionId() + ".json"));
+            assertFalse(audit.contains("test-secret-key"));
+            assertEquals(1, json.tree(audit).path("reviewRepairsUsed").asInt());
+        }
+    }
+
+    private JsonTransport transport(String provider, List<String> seen, boolean reject, boolean repairTests) {
         return (uri, headers, body) -> {
             JsonNode input = provider.equals("gemini") ? json.tree(body.path("input").asText())
                     : json.tree(body.path("messages").get(1).path("content").asText());
@@ -88,6 +114,11 @@ class StagedProviderIntegrationTest {
             }
             ObjectNode answer = QualityFixtures.reply(stage, json);
             if (reject && stage.equals("review")) ((ObjectNode) answer.path("checks")).put("statementEquivalence", "FAIL");
+            if (repairTests && stage.equals("cases")) ((ObjectNode) answer.path("tests").path("test002")).put("expected", 99);
+            if (repairTests && stage.equals("review") && seen.stream().filter("review"::equals).count() == 1) {
+                ((ObjectNode) answer.path("checks")).put("testConsistency", "FAIL");
+                answer.withArray("issues").add("test002 has expected 99 instead of 1.");
+            }
             var response = json.mapper().createObjectNode().put("model", "test-model");
             if (provider.equals("gemini")) {
                 assertEquals("test-secret-key", headers.get("x-goog-api-key"));

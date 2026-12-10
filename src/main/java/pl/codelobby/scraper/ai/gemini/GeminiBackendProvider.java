@@ -18,6 +18,7 @@ public final class GeminiBackendProvider implements AiBackendProvider {
         var identity = new BackendIdentity(id(), "interactions-" + GeminiProblemEnricher.API_REVISION,
                 GeminiProblemEnricher.ENDPOINT.toString(), Map.of("thinkingLevel", thinking, "rewriteCodec", "v2"));
         return new Backend(identity, new StagedProblemEnricher(
-                new GeminiProblemEnricher(transport, json, environment.apply("GEMINI_API_KEY"), thinking), json));
+                new GeminiProblemEnricher(transport, json, environment.apply("GEMINI_API_KEY"), thinking), json,
+                settings.caseRepairAttempts(), settings.reviewRepairAttempts()));
     }
 }

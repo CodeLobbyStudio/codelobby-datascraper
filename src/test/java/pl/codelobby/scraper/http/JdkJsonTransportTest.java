@@ -105,7 +105,16 @@ class JdkJsonTransportTest {
             // Headers arrive, but no complete JSON body follows before the deadline.
         });
         var shortDeadline = new JdkJsonTransport(client, json, Duration.ofMillis(150), 1, 0);
-        assertTimeout(Duration.ofSeconds(2), () -> assertThrows(IOException.class,
+        var error = assertTimeout(Duration.ofSeconds(2), () -> assertThrows(HttpTransportException.class,
                 () -> shortDeadline.post(url(), Map.of(), json.tree("{}"))));
+        assertEquals(HttpTransportException.Reason.TIMEOUT, error.reason());
+    }
+    @Test void connectionFailureIdentifiesServiceWithoutExposingCredentials() {
+        URI endpoint = url(); server.stop(0);
+        var error = assertThrows(HttpTransportException.class,
+                () -> transport(1).post(endpoint, Map.of("Authorization", "Bearer private-test-key"), json.tree("{}")));
+        assertEquals(HttpTransportException.Reason.CONNECTION_FAILED, error.reason());
+        assertTrue(error.getMessage().contains("Cannot connect to 127.0.0.1:" + endpoint.getPort()));
+        assertFalse(error.getMessage().contains("private-test-key"));
     }
 }

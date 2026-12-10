@@ -12,6 +12,7 @@ Znane problemy opisano w sekcji [Ograniczenia i znane błędy](#ograniczenia-i-z
 
 ## Możliwości
 
+- Pełny przebieg jednego zadania przez `run`: pobranie, kontrola zgodności, AI, walidacja i eksport.
 - Pobieranie pojedynczych zadań lub katalogu LeetCode z filtrowaniem po trudności i tagu.
 - Zachowanie odpowiedzi źródłowej, pochodzenia zadania i osobnego znormalizowanego JSON-a.
 - Korzystanie z zapisanego źródła bez ponownego pobierania danych.
@@ -57,7 +58,84 @@ Testy automatyczne korzystają z własnych danych demonstracyjnych, atrap usług
 oraz lokalnego serwera HTTP. Nie wymagają kluczy API, działających modeli, bazy
 ani uruchomionego CodeLobby i nie wykonują zewnętrznych wywołań AI.
 
-## Pełny przebieg z lokalnym modelem Ollama
+## Jedno polecenie dla całego przebiegu
+
+Po zbudowaniu JAR-a i uruchomieniu lokalnej Ollamy z pobranym `qwen3:14b`:
+
+```bash
+java -jar target/codelobby-scraper.jar run \
+  --source https://leetcode.com/problems/valid-parentheses/ \
+  --target codelobby-java-v1
+```
+
+Alternatywnie wskaż adapter i identyfikator zadania:
+
+```bash
+java -jar target/codelobby-scraper.jar run \
+  --source leetcode --slug valid-parentheses \
+  --target universal-v1
+```
+
+`run` domyślnie używa lokalnej Ollamy, modelu `qwen3:14b`, języka Java, locale `pl`,
+3 testów publicznych, 7 ukrytych, limitu 12000 tokenów wyjścia i timeoutu 900 sekund
+na każde żądanie AI. Przykładów nie trzeba zatwierdzać w trakcie pracy.
+
+`run` dopuszcza domyślnie jedną korektę etapu `cases`, jeśli wykryto powtórzone
+wejścia testowe lub po wyborze przykładów nie pozostał żaden nowy. Do modelu trafia
+poprzednia odpowiedź i konkretny błąd. Opis, plan i przypisania pozostają zachowane.
+Sam ten mechanizm zwiększa liczbę żądań z czterech do pięciu. Opcja
+`--case-repair-attempts 0` albo `caseRepairAttempts: 0` w konfiguracji wyłącza korektę.
+Nie ponawiamy w ten sposób błędów połączenia.
+
+Jeżeli recenzja zgłosi `FAIL` lub `UNCERTAIN` dla poprawności testów albo pokrycia,
+a opis, ograniczenia i przykłady uzyskają `PASS`, `run` wykonuje jedną poprawę testów
+na podstawie uwag recenzenta, a potem osobną ponowną recenzję. Etap `test-repair`
+może zwrócić tylko testy: opis, przykłady, plan, ID i widoczność pozostają zachowane.
+Niepoprawna poprawka lub druga negatywna recenzja kończy przebieg błędem.
+Opcja `--review-repair-attempts 0` albo `reviewRepairAttempts: 0` wyłącza tę korektę.
+Domyślny limit to 1. Oba mechanizmy łącznie dają maksymalnie siedem żądań AI;
+każde ma osobny timeout i budżet tokenów. Wszystkie próby pozostają w audycie.
+
+Program wypisuje aktualny etap i zapisuje wyniki w unikalnym `work/runs/leetcode-...`.
+Można podać `--output`, ale wskazany katalog musi być nowy lub pusty.
+Istniejące dane nie są nadpisywane. `run` obejmuje jedno zadanie; przetwarzanie
+partii, dobieranie kolejnych kandydatów i automatyczne wznowienie nie są jeszcze dostępne.
+
+Konfigurację można ustawić jednorazowo:
+
+```bash
+cp scraper-config.example.json scraper-config.json
+```
+
+Edytuj wartości modelu, testów i limitów w tym pliku. Jest automatycznie wczytywany
+z bieżącego katalogu i ignorowany przez Git. Opcja `--config inny-plik.json` wskazuje
+konfigurację jawnie; jej brak lub błędna zawartość powoduje błąd przed pobieraniem.
+Plik może zawierać tylko część ustawień. Nieznane pola i wersje schematu są odrzucane.
+
+Priorytet dla `run`: **argument CLI → zmienna środowiskowa → plik → wartość domyślna**.
+Zmienne środowiskowe to `SCRAPER_AI_BACKEND`, `SCRAPER_AI_MODEL`,
+`SCRAPER_AI_THINKING_LEVEL` i `OLLAMA_BASE_URL`. Pozostałe wartości pochodzą z CLI
+lub pliku. Model zapisany w pliku dotyczy backendu z tego pliku; po zmianie backendu
+z CLI lub środowiska używany jest domyślny model nowego dostawcy, chyba że podasz
+`--model` lub `SCRAPER_AI_MODEL`. Nie ma automatycznego fallbacku między dostawcami.
+Klucz Gemini nadal pochodzi wyłącznie z `GEMINI_API_KEY`, poza plikiem konfiguracji.
+
+Przed AI eksporter sprawdza znane ograniczenia, np. typy i liczbę parametrów.
+Wymagania oceniania wybranego formatu są dopisywane do wszystkich promptów AI
+i wpływają na fingerprint generacji. Typy zgodne z runnerem nie dowodzą zgodności
+semantyki oceniania: kolejność wyników, alternatywne odpowiedzi i tolerancje
+wymagają oceny na podstawie oryginalnego polecenia. Wynik nadal ma `NEEDS_REVIEW`.
+
+W katalogu przebiegu znajdziesz `pipeline-report.json`, `pipeline-settings.json`,
+`raw/`, `normalized/` oraz — zależnie od osiągniętego etapu — `ai-attempts/`,
+`drafts/`, `validation.json` i `export/`. Raport wskazuje etap awarii i ścieżki
+ukończonych artefaktów. `pipeline-settings.json` zapisuje publiczną tożsamość
+backendu i opcje generowania, bez kluczy API. Po awarii można użyć zachowanych
+plików z dotychczasowymi poleceniami `generate`, `verify` i `export`.
+
+Szczegóły: [przebieg pojedynczego zadania](docs/PIPELINE.md).
+
+## Ręczny przebieg z lokalnym modelem Ollama
 
 ### 1. Uruchomienie modelu
 
@@ -233,6 +311,7 @@ nie gwarantuje powodzenia pełnego generowania.
 
 | Polecenie | Działanie |
 | --- | --- |
+| `run` | Pełny przebieg jednego zadania do wybranego formatu, z konfiguracją JSON |
 | `fetch` | Pobranie zadań i zapis wspólnego modelu JSON |
 | `generate` | Opracowanie jednego znormalizowanego zadania przez wybrany model |
 | `verify` | Kontrola struktury i typów szkicu |
@@ -243,12 +322,14 @@ nie gwarantuje powodzenia pełnego generowania.
 Szczegóły opcji:
 
 ```bash
+java -jar target/codelobby-scraper.jar run --help
 java -jar target/codelobby-scraper.jar fetch --help
 java -jar target/codelobby-scraper.jar generate --help
 java -jar target/codelobby-scraper.jar export --help
 ```
 
-Priorytet konfiguracji AI: **argument CLI → zmienna środowiskowa → wartość domyślna**.
+Poniższe wartości dotyczą dotychczasowego `generate`, które nie wczytuje pliku
+`scraper-config.json`. Jego priorytet to **argument CLI → zmienna środowiskowa → wartość domyślna**.
 
 | Opcja | Zmienna środowiskowa | Domyślnie |
 | --- | --- | --- |
@@ -431,7 +512,8 @@ więc nie jest paczką przeznaczoną do udostępnienia studentom.
    wejścia. Recenzent ocenia rzeczywiste pokrycie. Nie jest to wykonanie testów ani
    dowód odrzucania wszystkich błędnych rozwiązań.
 4. **Format przykładów źródłowych bywa niejednoznaczny.** Dla wejść będących
-   sekwencją wartości JSON aplikacja odrzuca powtórzone przykłady. Nieznane formaty
+   sekwencją wartości JSON aplikacja pomija powtórzone przykłady i przekazuje pozostałe
+   do recenzji. Brak nowych przykładów odrzuca generację. Nieznane formaty
    pozostają do oceny recenzenta i człowieka; parser nie zgaduje ich znaczenia.
 5. **Brak niezależnej kontroli expected values i wykonania w runnerze.** Wszystkie
    wygenerowane wyniki są propozycją modelu. Kod testów powstaje z tych danych,
@@ -488,7 +570,7 @@ nie są zależnościami tej wersji.
 Dokumentacja:
 
 - [Etapy generowania i interpretacja recenzji AI](docs/AI_QUALITY.md)
-
+- [Wyniki próby siedmiu zadań i ograniczenia jakości AI](docs/SAMPLE_RUNS.md)
 - [Architektura, wzorce i dodawanie adapterów](docs/ARCHITECTURE.md)
 - [Format danych i kontrakt integracyjny](docs/DATA_FORMAT.md)
 - [Schemat Problem](schema/problem.schema.json)

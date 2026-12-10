@@ -37,7 +37,8 @@ zależności przez konstruktory. Implementacje nie odczytują samodzielnie zmien
 | Adapter / Ports and Adapters | `LeetCodeSource`, `LeetCodeNormalizer`, `GeminiProblemEnricher / OllamaProblemEnricher`, `CodeLobbyJavaExporter` | GraphQL, Gemini Interactions, Ollama i DTO backendu są tłumaczone na model aplikacji. Ich szczegóły nie trafiają do serwisów procesu. |
 | Dependency Injection przez konstruktor | `FetchService`, `DraftService`, adaptery | Pozwala wstrzyknąć lokalny transport, kontrolowany zegar i fikcyjny model. Testy nie potrzebują kont ani płatnych wywołań. |
 | Composite | `CompositeProblemVerifier` | Niezależne weryfikatory składają raport. Można dopisać wykonanie referencyjne lub recenzję semantyczną bez rozbudowania jednej klasy o wszystkie odpowiedzialności. |
-| Application Service / Pipeline | `FetchService`, `DraftService` | Ustala kolejność etapów, zapis i obsługę błędów; nie zna struktury GraphQL ani payloadu Runnera. |
+| Application Service / Pipeline | `PipelineService`, `FetchService`, `DraftService` | Ustala kolejność etapów, zapis i obsługę błędów; nie zna struktury GraphQL ani payloadu Runnera. |
+| Registry / Factory i Java SPI | `SourceRegistry`, `ProblemSourceProvider`, `ExporterRegistry` | Wspólny wybór źródła i formatu dla poleceń ręcznych oraz `run`; dostawca źródła tworzy zgodną parę adaptera i normalizatora. |
 | DTO / Value Object | rekordy `Problem`, `ProblemDraft`, `ValidationReport` | Jawny, wersjonowany model danych zamiast przekazywania map i surowych drzew JSON przez całą aplikację. Listy i mapy są kopiowane na granicy konstrukcji. |
 
 To nie są wzorce dodane dla liczby klas. Interfejsy pokrywają konkretne osie
@@ -100,7 +101,8 @@ oceniania może wymagać ponownej weryfikacji zadania.
 
 1. Zaimplementuj `ProblemSource` i źródłowy `ProblemNormalizer`.
 2. Zmapuj typy i pochodzenie na `Problem`; dane nieobsługiwane oznacz jawnie.
-3. Dodaj wybór pary adapter/normalizer w composition root `Main.Fetch`.
+3. Zaimplementuj `ProblemSourceProvider`, w tym rozpoznawanie URL i referencji,
+   i zarejestruj klasę w `META-INF/services/pl.codelobby.scraper.source.ProblemSourceProvider`.
 4. Dodaj fixture i testy paginacji, błędów oraz mapowania.
 
 Adapter może używać REST, GraphQL, parsera HTML albo Playwright. Aplikacja
@@ -177,7 +179,7 @@ Wygenerowanego kodu nie wolno wykonywać w procesie mającym klucz API.
 ## Jak zmienić format CodeLobby
 
 Zaimplementuj nowy `ProblemExporter`, np. `codelobby-java-v2`, i zarejestruj go
-w mapie w `Main.Export`. Nie zmieniaj historycznego znaczenia `v1`.
+w `ExporterRegistry.standard`. Nie zmieniaj historycznego znaczenia `v1`.
 Eksporter powinien jawnie odrzucać nieobsługiwane typy i sposoby porównania.
 Nie może zmieniać kolejności wyników ani ograniczeń tylko po to, aby paczka
 przeszła ocenę w obecnym runnerze.
@@ -205,10 +207,33 @@ pokrycia, przypadki, recenzja. Logika etapów jest wspólna dla dostawców.
 
 To Pipeline z małymi kontraktami etapów oraz Adapter dla protokołów. Dopiero
 aplikacja, a nie model, łączy opis z przypadkami i podejmuje decyzję o odrzuceniu.
-`FAIL`, `UNCERTAIN`, brak celu pokrycia lub rozpoznane powtórzenie przykładu
-nie tworzą zaakceptowanego szkicu. Model nie nadaje statusu gotowości do publikacji.
+`FAIL`, `UNCERTAIN` lub brak celu pokrycia nie tworzą zaakceptowanego szkicu.
+Aplikacja wybiera nowe, różne przykłady spośród kandydatur i pomija kopie wejść
+źródłowych; brak nowych przykładów odrzuca generację. Recenzent ocenia wybrany
+zestaw oraz wszystkie testy. Model nie nadaje statusu gotowości do publikacji.
 
 `ProblemEnricher.cacheIdentity` obejmuje dla tego przebiegu wersję, prompty i schematy.
 `DraftService` zapisuje osobne próby po UUID, a `GenerationRejectedException`
 przenosi audyt ukończonych etapów. API key nie należy do żadnego z tych obiektów.
 Generator oparty na rozwiązaniu referencyjnym pozostaje niezrealizowany.
+
+`StagedProblemEnricher` może jednorazowo wstawić do sekwencji etapów `test-repair`
+i ponowny `review`. Warunkiem jest negatywna lub niepewna ocena testów/pokrycia
+przy pozytywnych ocenach pozostałych części. Osobny schemat poprawki dopuszcza
+wyłącznie testy, a aplikacja odtwarza zachowane przykłady i przypisania. Obie
+odpowiedzi i recenzje pozostają w audycie. Druga recenzja nie dostaje pierwszej
+opinii. Limit korekty jest jawny, bierze udział w cache i nie uruchamia pętli do
+uzyskania pozytywnego werdyktu. Szczegóły opisuje [AI_QUALITY.md](AI_QUALITY.md).
+
+## Polecenie pełnego przebiegu
+
+`RunCommand` składa zależności, rozwiązuje `PipelineConfiguration` i przekazuje je
+do `PipelineService`. Ta usługa wykonuje pobranie, kontrolę zgodności, generację,
+weryfikację i eksport. CLI i przyszłe przetwarzanie partii mogą korzystać z jednej
+implementacji. Callback etapów pozwala CLI wypisać postęp bez zależności serwisu
+od terminala. Szczegóły konfiguracji, raportu i ograniczeń opisuje [PIPELINE.md](PIPELINE.md).
+
+Wstępna kontrola formatu jest metodą strategii eksportera. Nie duplikujemy ograniczeń
+CodeLobby w CLI. Reguły oceniania eksportera są dołączane do promptów i uczestniczą
+w fingerprintach. Pipeline korzysta z tego samego kompozytu weryfikatorów co
+dotychczasowe polecenia; dodanie kontroli w composition root obejmie także `run`.

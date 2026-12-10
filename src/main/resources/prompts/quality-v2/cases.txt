@@ -1,5 +1,12 @@
 Return only examples and tests. The editorial title and statement are already fixed by the application.
 Produce 1..5 examples with input vectors different from all original examples and from each other.
+Read exampleNovelty.forbiddenExampleArguments: every listed argument object is forbidden in examples.
+Changing only an explanation does not create a new input. Construct genuinely different admissible inputs.
+This restriction applies to presentation examples; tests may reuse source inputs to check a required goal.
+If sourceInputsParsed is false, compare against the original HTML and exampleInputsRaw yourself.
+If caseRepair is present, the previous cases response failed deterministic validation. Correct its listed defects.
+Return the COMPLETE examples and tests object, using the SAME fixed assignments. Every test input must be unique.
+After changing any input, re-evaluate its expected value against the original specification. Recheck all constraints and explanations.
 The application supplies testAssignments with fixed IDs, visibility and required coverage goals.
 Return tests as an OBJECT keyed by EVERY assigned test ID. Each value contains only arguments, expected, comparison and purpose.
 Do not return id, visibility or coverageIds inside those values, and do not invent, omit or rename test IDs.

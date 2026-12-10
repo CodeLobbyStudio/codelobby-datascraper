@@ -114,6 +114,25 @@ z listą `stages`. Każdy etap ma nazwę, żądanie bez nagłówków oraz otrzym
 Etapy to `editorial`, `coverage`, `cases` i `review`. Plan pokrycia, programowe `testAssignments` i rozwinięte przypisania
 `coverageIds` pozostają w audycie; nie zmieniają DTO CodeLobby ani neutralnych testów.
 
+`exampleSelectionPolicy: novel-inputs-v1` identyfikuje dobór przykładów do opisu.
+Etap `cases` zawiera `exampleSelection` z liczbami kandydatur i wybranych przykładów
+oraz listą pominięć (`index` od zera, `reason`: `SOURCE_INPUT` albo
+`DUPLICATE_GENERATED_INPUT`). Surowa odpowiedź zawiera wszystkie kandydatury;
+żądanie `review` i końcowy szkic zawierają wybrane przykłady. Nie zmieniamy ich
+wejść, wyników ani wyjaśnień. Brak nowych przykładów odrzuca generację.
+
+Przy włączonej korekcie `cases` audyt może mieć dwa wpisy tego etapu z numerem
+`attempt`. Pierwszy zapisuje `REJECTED_FOR_REPAIR`, kod błędu i odpowiedź; drugie
+żądanie zawiera `caseRepair` z błędem i poprzednią kandydaturą. Dalsza walidacja
+i recenzja dotyczą nowej odpowiedzi. Pole `caseRepairAttempts` opisuje limit 0 lub 1.
+
+Przy korekcie po recenzji lista zawiera dodatkowy `test-repair` oraz drugi `review`.
+Pierwszy `review` ma status `REJECTED_FOR_TEST_REPAIR`; jego opinia trafia do
+`testRepairFeedback` w żądaniu poprawki. Odpowiedź poprawki zawiera wyłącznie testy.
+Drugi `review` ma `attempt: 2` i otrzymuje poprawione testy bez wcześniejszej opinii.
+`reviewRepairAttempts` określa limit 0 lub 1, a `reviewRepairsUsed` jego wykorzystanie.
+`reviewOpinion` zawiera ostatnią opinię; obie surowe odpowiedzi pozostają w audycie.
+
 `reviewOpinion` zawiera oceny modelu, a nie wyniki wykonania kodu. Status audytu
 `ACCEPTED_FOR_HUMAN_REVIEW` nie zmienia `reviewStatus` szkicu z `NEEDS_REVIEW`.
 Po odrzuceniu nie ma szkicu w `drafts/`; raport `.generation.json` wskazuje audyt próby.
