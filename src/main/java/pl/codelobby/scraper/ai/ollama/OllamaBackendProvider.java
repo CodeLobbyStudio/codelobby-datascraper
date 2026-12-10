@@ -26,6 +26,7 @@ public final class OllamaBackendProvider implements AiBackendProvider {
         var settingsMap = new java.util.TreeMap<>(sampling.identity());
         settingsMap.putAll(Map.of("rewriteCodec", "v2", "numCtx", "16384", "thinking", "model-default"));
         var identity = new BackendIdentity(id(), "chat-v1", endpoint.toString(), settingsMap);
-        return new Backend(identity, new StagedProblemEnricher(new OllamaProblemEnricher(transport, json, endpoint, sampling), json));
+        return new Backend(identity, new StagedProblemEnricher(new OllamaProblemEnricher(transport, json, endpoint, sampling), json,
+                settings.caseRepairAttempts(), settings.reviewRepairAttempts()));
     }
 }

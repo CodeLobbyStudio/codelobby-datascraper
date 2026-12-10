@@ -56,9 +56,9 @@ public final class JdkJsonTransport implements JsonTransport {
                 // Unlike a headers-only timeout, this also bounds a stalled response body.
                 response = pending.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
             } catch (TimeoutException failure) {
-                pending.cancel(true); throw new IOException("HTTP deadline exceeded for " + uri.getHost());
+                pending.cancel(true); throw new HttpTransportException(HttpTransportException.Reason.TIMEOUT, uri, failure);
             } catch (ExecutionException failure) {
-                throw new IOException("HTTP transport failed for " + uri.getHost(), failure.getCause());
+                throw HttpTransportException.fromFailure(uri, failure.getCause());
             } catch (InterruptedException interrupted) {
                 pending.cancel(true); throw interrupted;
             }
@@ -75,9 +75,9 @@ public final class JdkJsonTransport implements JsonTransport {
                 throw HttpApiException.from(status, uri, headers, response.body(), json);
             String type = response.headers().firstValue("Content-Type").orElse("");
             if (!type.toLowerCase(java.util.Locale.ROOT).contains("json"))
-                throw new IOException("Expected JSON from " + uri.getHost() + "; received " + type);
+                throw new HttpTransportException(HttpTransportException.Reason.INVALID_RESPONSE, uri, null);
             try { return json.mapper().readTree(response.body()); }
-            catch (IOException invalid) { throw new IOException("Invalid JSON response from " + uri.getHost()); }
+            catch (IOException invalid) { throw new HttpTransportException(HttpTransportException.Reason.INVALID_RESPONSE, uri, invalid); }
         }
         throw new IllegalStateException("Unreachable retry state");
     }

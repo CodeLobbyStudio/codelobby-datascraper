@@ -6,6 +6,35 @@ Nowy `generate` wykonuje do czterech żądań do jednego, jawnie wybranego backe
 Nie przełącza modelu, nie ponawia wywołań i nie uruchamia wygenerowanego kodu.
 Limit tokenów i timeout są stosowane oddzielnie do każdego etapu.
 
+`run` może wykonać jedno dodatkowe żądanie etapu `cases` po wykryciu powtórzonych
+wejść testowych lub braku nowych przykładów po selekcji. Limit wynosi 0 albo 1,
+domyślnie 1 w `run` i 0 w ręcznym `generate`. Opis, plan i przypisania nie są
+generowane ponownie. Model otrzymuje `caseRepair` z przyczyną, szczegółami
+i poprzednią kandydaturą. Wszystkie wartości ponownie przechodzą walidację, a potem
+recenzję. Ten mechanizm nie ponawia błędów transportu ani dowolnego JSON-a.
+Każda odpowiedź pozostaje w audycie z numerem `attempt`; pierwsza może mieć status
+`REJECTED_FOR_REPAIR`. Limit korekty uczestniczy w tożsamości cache.
+
+Niezależny limit `reviewRepairAttempts` pozwala w `run` domyślnie na jedną korektę
+testów po pierwszej recenzji i jedną ponowną recenzję. Ręczne `generate` zachowuje
+limit 0. Korekta jest dostępna przy `FAIL`/`UNCERTAIN` dla `testConsistency` lub
+`coverageAdequate`, gdy pozostałe cztery kontrole mają `PASS`. Nie służy do poprawy
+odrzuconego opisu, ograniczeń ani przykładów.
+
+Etap `test-repair` otrzymuje `testRepairFeedback` z ocenami i uwagami recenzenta,
+oryginał oraz poprzednie testy. Jego schemat dopuszcza wyłącznie obiekt `tests`.
+Aplikacja zachowuje tytuł, opis, przykłady, plan oraz przypisania i sprawdza poprawkę
+tymi samymi regułami co początkowe przypadki. Błąd poprawki odrzuca generację bez
+kolejnego retry. Druga recenzja otrzymuje poprawionego kandydata bez pierwszej
+opinii; ponowne `FAIL` lub `UNCERTAIN` odrzuca generację.
+
+Pierwsza recenzja jest zapisana jako `REJECTED_FOR_TEST_REPAIR`; druga ma
+`attempt: 2`. `reviewOpinion` opisuje ostatnią recenzję, a wcześniejsza pozostaje
+w `stages`. `reviewRepairsUsed` zlicza wykorzystaną korektę. W połączeniu z korektą
+strukturalną proces wykonuje najwyżej siedem żądań AI. Limity są niezależne, zapisane
+w audycie i uwzględnione w cache. Nie dodano przełączania modeli ani rozwiązania
+referencyjnego; recenzja pozostaje opinią AI.
+
 1. **Editorial** zwraca tylko tytuł i opis z zachowaniem specyfikacji.
 2. **Coverage** planuje reguły i prawdopodobne błędy, które mają sprawdzać testy.
 3. **Cases** tworzy nowe przykłady i dane dla każdego obowiązkowego testu. Aplikacja
@@ -23,9 +52,21 @@ Recenzja osobno sprawdza, czy dane wejściowe faktycznie realizują przypisany c
 
 Każda ocena recenzenta musi być `PASS`, a lista problemów pusta. `FAIL`, `UNCERTAIN`,
 brak wymaganych pól, niepoprawne typy, niepokryty cel, błędna liczba testów lub
-powtórzone wejścia zatrzymują generację. Powtórzenie przykładu źródłowego jest
-sprawdzane deterministycznie, jeśli `exampleInputsRaw` da się odczytać jako sekwencję
+powtórzone wejścia testowe zatrzymują generację. Przykłady prezentowane w opisie
+są wybierane spośród kandydatur modelu: aplikacja pomija źródłowe wejścia i kolejne
+powtórzenia tej samej kandydatury. Wartości, wyniki i wyjaśnienia zachowanych
+przykładów nie są modyfikowane. Brak choć jednego nowego przykładu odrzuca próbę.
+Porównanie ze źródłem działa, jeśli `exampleInputsRaw` da się odczytać jako sekwencję
 wartości JSON pogrupowanych według liczby parametrów. Inne formaty nie są zgadywane.
+
+Model otrzymuje jawną listę `exampleNovelty.forbiddenExampleArguments` i informację,
+czy parser rozpoznał wejścia źródłowe. Zakaz powtarzania dotyczy przykładów w opisie;
+testy mogą wykorzystywać źródłowe wejścia do sprawdzania wymaganych celów.
+Recenzent otrzymuje wybrane przykłady i wszystkie testy. Surowa odpowiedź pozostaje
+w audycie obok `exampleSelection`: liczby kandydatur i wybranych przykładów oraz
+pominiętych indeksów (od zera) z powodami `SOURCE_INPUT` lub `DUPLICATE_GENERATED_INPUT`.
+Polityka `novel-inputs-v1` uczestniczy w fingerprintach i jest zapisana w audycie.
+Sam dobór nie dodaje wywołań modelu i nie oblicza oczekiwanych wyników.
 
 Zakończone etapy zostają w `ai-attempts/<rewizja>/<UUID>.json`, a skrócony raport
 w `rejected/<rewizja>.generation.json`. Powtórzenie próby zachowuje poprzednie audyty.

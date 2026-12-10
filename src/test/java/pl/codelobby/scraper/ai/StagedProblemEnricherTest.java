@@ -19,6 +19,8 @@ class StagedProblemEnricherTest {
         var pipeline = new StagedProblemEnricher((o, instructions, input, schema) -> {
             String stage = input.path("stage").asText(); seen.add(stage);
             assertEquals(TestFixtures.problem().statementHtml(), input.path("source").path("statementHtml").asText());
+            assertTrue(input.path("exampleNovelty").path("sourceInputsParsed").asBoolean());
+            assertEquals(json.tree("[1,2]"), input.path("exampleNovelty").path("forbiddenExampleArguments").get(0).path("nums"));
             assertTrue(instructions.startsWith("preserve"));
             if (stage.equals("cases")) {
                 assertFalse(schema.path("properties").has("statement"));
@@ -104,6 +106,46 @@ class StagedProblemEnricherTest {
         assertEquals("FAIL", error.audit().path("reviewOpinion").path("checks").path("coverageAdequate").asText());
     }
 
+    @Test void selectsNovelExamplesBeforeReviewWithoutChangingTestsOrValues() throws Exception {
+        var pipeline = new StagedProblemEnricher((o,i,input,schema) -> {
+            String stage = input.path("stage").asText(); var value = QualityFixtures.reply(stage, json);
+            if (stage.equals("cases")) {
+                var examples = value.withArray("examples");
+                var source = examples.addObject(); source.putObject("arguments").set("nums", json.tree("[1,2]"));
+                source.put("expected", 3).put("explanation", "Source copy");
+                examples.add(examples.get(0).deepCopy());
+            }
+            if (stage.equals("review")) {
+                assertEquals(1, input.path("cases").path("examples").size());
+                assertEquals(2, input.path("cases").path("tests").size());
+                assertEquals(5, input.path("cases").path("examples").get(0).path("expected").asInt());
+                assertEquals("Sum.", input.path("cases").path("examples").get(0).path("explanation").asText());
+            }
+            return reply(stage, value);
+        }, json);
+        var result = pipeline.enrich(TestFixtures.problem(), options, "preserve");
+        assertEquals(1, result.rewrite().examples().size()); assertEquals(2, result.rewrite().tests().size());
+        JsonNode entry = result.rawResponse().path("stages").get(2);
+        assertEquals(3, entry.path("response").path("examples").size());
+        assertEquals(1, entry.path("exampleSelection").path("selectedCount").asInt());
+        assertEquals("SOURCE_INPUT", entry.path("exampleSelection").path("omitted").get(0).path("reason").asText());
+        assertEquals("DUPLICATE_GENERATED_INPUT", entry.path("exampleSelection").path("omitted").get(1).path("reason").asText());
+    }
+
+    @Test void sourceOnlyExamplesStillRejectAndRetainSelectionDetails() {
+        var pipeline = new StagedProblemEnricher((o,i,input,schema) -> {
+            String stage = input.path("stage").asText(); var value = QualityFixtures.reply(stage, json);
+            if (stage.equals("review")) fail("No review without a novel example");
+            if (stage.equals("cases")) ((ObjectNode) value.path("examples").get(0).path("arguments")).set("nums", json.tree("[1,2]"));
+            return reply(stage, value);
+        }, json);
+        var error = assertThrows(GenerationRejectedException.class,
+                () -> pipeline.enrich(TestFixtures.problem(), options, "preserve"));
+        assertEquals("cases", error.stage());
+        assertTrue(error.getMessage().contains("no novel examples remain"));
+        assertEquals(0, error.audit().path("stages").get(2).path("exampleSelection").path("selectedCount").asInt());
+    }
+
     @Test void retainsCompletedStagesWhenProviderFailsAndDoesNotRetry() throws Exception {
         var calls = new AtomicInteger();
         var pipeline = new StagedProblemEnricher((o,i,input,s) -> {
@@ -124,6 +166,59 @@ class StagedProblemEnricherTest {
         assertEquals(64, identity.length());
         assertEquals(identity, pipeline.cacheIdentity(TestFixtures.problem()));
         assertNotEquals("direct-rewrite-v1", identity);
+    }
+
+    @Test void transportFailuresRemainActionableWithoutExposingUntrustedCauseText() {
+        var transport = new pl.codelobby.scraper.http.HttpTransportException(
+                pl.codelobby.scraper.http.HttpTransportException.Reason.CONNECTION_FAILED,
+                java.net.URI.create("http://127.0.0.1:11434/api/chat?key=private-query-key"),
+                new java.net.ConnectException("Untrusted cause with private-secret"));
+        var pipeline = new StagedProblemEnricher((o,i,input,schema) -> { throw transport; }, json);
+        var error = assertThrows(GenerationRejectedException.class,
+                () -> pipeline.enrich(TestFixtures.problem(), options, "preserve"));
+        assertTrue(error.getMessage().contains("Cannot connect to 127.0.0.1:11434"));
+        assertEquals("CONNECTION_FAILED", error.audit().path("errorCode").asText());
+        assertEquals("HttpTransportException", error.audit().path("errorType").asText());
+        assertFalse(error.audit().toString().contains("private-secret"));
+        assertFalse(error.audit().toString().contains("private-query-key"));
+        assertSame(transport, error.getCause());
+    }
+
+    @Test void repairsOnlyCasesOnceAndReviewsTheCorrectedCandidate() throws Exception {
+        var seen = new ArrayList<String>(); var casesCalls = new AtomicInteger();
+        var pipeline = new StagedProblemEnricher((o,i,input,schema) -> {
+            String stage = input.path("stage").asText(); seen.add(stage); var value = QualityFixtures.reply(stage, json);
+            if (stage.equals("cases") && casesCalls.incrementAndGet() == 1) {
+                ((ObjectNode) value.path("tests").path("test002")).set("arguments", value.path("tests").path("test001").path("arguments"));
+            } else if (stage.equals("cases")) {
+                assertEquals("DUPLICATE_TEST_INPUTS", input.path("caseRepair").path("code").asText());
+                assertEquals("test002", input.path("caseRepair").path("details").get(0).path("duplicateId").asText());
+                assertEquals("Return the sum of nums.", input.path("editorial").path("statement").asText());
+                assertEquals(2, input.path("testAssignments").size()); assertFalse(input.has("cases"));
+            }
+            return reply(stage, value);
+        }, json, 1);
+        var result = pipeline.enrich(TestFixtures.problem(), options, "preserve");
+        assertEquals(List.of("editorial", "coverage", "cases", "cases", "review"), seen);
+        assertEquals("REJECTED_FOR_REPAIR", result.rawResponse().path("stages").get(2).path("status").asText());
+        assertEquals(2, result.rawResponse().path("stages").get(3).path("attempt").asInt());
+        assertEquals(50, result.totalTokens()); assertEquals(2, result.rewrite().tests().size());
+    }
+
+    @Test void repairBudgetIsBoundedAndChangesTheCacheContract() throws Exception {
+        var calls = new AtomicInteger();
+        StructuredModel duplicateModel = (o,i,input,schema) -> {
+            calls.incrementAndGet(); String stage = input.path("stage").asText(); var value = QualityFixtures.reply(stage, json);
+            if (stage.equals("cases")) ((ObjectNode) value.path("tests").path("test002"))
+                    .set("arguments", value.path("tests").path("test001").path("arguments"));
+            return reply(stage, value);
+        };
+        var pipeline = new StagedProblemEnricher(duplicateModel, json, 1);
+        var failure = assertThrows(GenerationRejectedException.class,
+                () -> pipeline.enrich(TestFixtures.problem(), options, "preserve"));
+        assertEquals(4, calls.get()); assertEquals("cases", failure.stage());
+        assertEquals("DUPLICATE_TEST_INPUTS", failure.audit().path("errorCode").asText());
+        assertNotEquals(pipeline.cacheIdentity(TestFixtures.problem()), new StagedProblemEnricher(duplicateModel, json).cacheIdentity(TestFixtures.problem()));
     }
 
     private StructuredModel.Reply reply(String stage, JsonNode value) throws java.io.IOException {

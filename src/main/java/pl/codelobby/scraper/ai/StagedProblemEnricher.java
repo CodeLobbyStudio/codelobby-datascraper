@@ -17,14 +17,27 @@ import java.util.Set;
 /** Editorial, coverage, cases, then a separate model review. Review is an opinion, not proof. */
 public final class StagedProblemEnricher implements ProblemEnricher {
     public static final String VERSION = "quality-v2";
+    private static final String EXAMPLE_SELECTION_POLICY = "novel-inputs-v1";
     private final StructuredModel model;
     private final JsonFiles json;
     private final Map<String, String> prompts;
+    private final int caseRepairAttempts;
+    private final int reviewRepairAttempts;
 
     public StagedProblemEnricher(StructuredModel model, JsonFiles json) {
+        this(model, json, 0);
+    }
+    public StagedProblemEnricher(StructuredModel model, JsonFiles json, int caseRepairAttempts) {
+        this(model, json, caseRepairAttempts, 0);
+    }
+    public StagedProblemEnricher(StructuredModel model, JsonFiles json, int caseRepairAttempts, int reviewRepairAttempts) {
+        if (caseRepairAttempts < 0 || caseRepairAttempts > 1) throw new IllegalArgumentException("case-repair-attempts must be 0 or 1");
+        if (reviewRepairAttempts < 0 || reviewRepairAttempts > 1) throw new IllegalArgumentException("review-repair-attempts must be 0 or 1");
+        this.caseRepairAttempts = caseRepairAttempts;
+        this.reviewRepairAttempts = reviewRepairAttempts;
         this.model = model; this.json = json;
         var loaded = new LinkedHashMap<String, String>();
-        for (String stage : List.of("editorial", "coverage", "cases", "review")) {
+        for (String stage : List.of("editorial", "coverage", "cases", "review", "test-repair")) {
             try (var stream = StagedProblemEnricher.class.getResourceAsStream("/prompts/" + VERSION + "/" + stage + ".txt")) {
                 if (stream == null) throw new IllegalStateException("Bundled stage prompt missing: " + stage);
                 loaded.put(stage, new String(stream.readAllBytes(), StandardCharsets.UTF_8));
@@ -37,49 +50,92 @@ public final class StagedProblemEnricher implements ProblemEnricher {
         return json.hash(Map.of("version", VERSION, "prompts", prompts, "editorialSchema", QualitySchemas.editorial(),
                 "coverageSchema", QualitySchemas.coverage(50), "casesSchema", QualitySchemas.cases(problem,
                         List.of(new TestAssignment("test001", ProblemDraft.Visibility.PUBLIC, List.of("goal")))),
-                "reviewSchema", QualitySchemas.review()));
+                "reviewSchema", QualitySchemas.review(), "exampleSelectionPolicy", EXAMPLE_SELECTION_POLICY,
+                "caseRepairAttempts", caseRepairAttempts, "reviewRepairAttempts", reviewRepairAttempts,
+                "testRepairSchema", QualitySchemas.testRepair(problem,
+                        List.of(new TestAssignment("test001", ProblemDraft.Visibility.PUBLIC, List.of("goal"))))));
     }
 
     @Override public Result enrich(Problem problem, GenerationOptions options, String instructions) throws IOException, InterruptedException {
-        ObjectNode audit = json.mapper().createObjectNode().put("pipelineVersion", VERSION);
+        ObjectNode audit = json.mapper().createObjectNode().put("pipelineVersion", VERSION)
+                .put("exampleSelectionPolicy", EXAMPLE_SELECTION_POLICY).put("caseRepairAttempts", caseRepairAttempts)
+                .put("reviewRepairAttempts", reviewRepairAttempts).put("reviewRepairsUsed", 0);
         var stages = audit.putArray("stages");
         ObjectNode context = (ObjectNode) json.tree(new RewriteCodec(json).input(problem, options));
+        context.set("exampleNovelty", sourceExampleNovelty(problem));
         String stage = "editorial";
         long tokens = 0;
         String responseId = "";
         String actualModel = options.model();
         List<TestAssignment> assignments = List.of();
+        var sequence = new ArrayList<>(List.of("editorial", "coverage", "cases", "review"));
+        var stageAttempts = new LinkedHashMap<String, Integer>();
+        int reviewRepairsUsed = 0;
         try {
-            for (String name : List.of("editorial", "coverage", "cases", "review")) {
+            for (int phase = 0; phase < sequence.size(); phase++) {
+                String name = sequence.get(phase);
                 stage = name;
                 JsonNode schema = switch (name) {
                     case "editorial" -> QualitySchemas.editorial();
                     case "coverage" -> QualitySchemas.coverage(options.publicTests() + options.hiddenTests());
                     case "cases" -> QualitySchemas.cases(problem, assignments);
+                    case "test-repair" -> QualitySchemas.testRepair(problem, assignments);
                     default -> QualitySchemas.review();
                 };
-                var input = context.deepCopy().put("stage", name);
-                String prompt = instructions + "\n\nCURRENT STAGE:\n" + prompts.get(name);
-                var entry = stages.addObject().put("stage", name);
-                entry.set("request", json.mapper().valueToTree(Map.of("model", options.model(), "instructions", prompt,
-                        "input", input, "schema", schema, "maxOutputTokens", options.maxOutputTokens())));
-                var reply = model.complete(options, prompt, input, schema);
-                entry.set("response", reply.rawResponse());
-                tokens = Math.addExact(tokens, reply.totalTokens()); responseId = reply.responseId(); actualModel = reply.model();
-                JsonNode value = parse(reply.text(), name);
-                switch (name) {
-                    case "editorial" -> {
-                        var editorial = json.mapper().treeToValue(value, Editorial.class);
-                        requireText(editorial.title(), 200, "title"); requireText(editorial.statement(), 16000, "statement");
-                        context.set("editorial", value);
+                JsonNode repairFeedback = null;
+                for (int attempt = 0; ; attempt++) {
+                    var input = context.deepCopy().put("stage", name);
+                    if (repairFeedback != null) input.set("caseRepair", repairFeedback);
+                    String prompt = instructions + "\n\nCURRENT STAGE:\n" + prompts.get(name);
+                    var entry = stages.addObject().put("stage", name).put("attempt", stageAttempts.merge(name, 1, Integer::sum));
+                    entry.set("request", json.mapper().valueToTree(Map.of("model", options.model(), "instructions", prompt,
+                            "input", input, "schema", schema, "maxOutputTokens", options.maxOutputTokens())));
+                    var reply = model.complete(options, prompt, input, schema);
+                    entry.set("response", reply.rawResponse());
+                    tokens = Math.addExact(tokens, reply.totalTokens()); responseId = reply.responseId(); actualModel = reply.model();
+                    JsonNode value = parse(reply.text(), name);
+                    try {
+                        switch (name) {
+                            case "editorial" -> {
+                                var editorial = json.mapper().treeToValue(value, Editorial.class);
+                                requireText(editorial.title(), 200, "title"); requireText(editorial.statement(), 16000, "statement");
+                                context.set("editorial", value);
+                            }
+                            case "coverage" -> {
+                                validatePlan(value, options); context.set("coverage", value);
+                                assignments = TestAssignment.forPlan(goalIds(value), options);
+                                context.set("testAssignments", json.mapper().valueToTree(assignments));
+                            }
+                            case "cases" -> validateCases(problem, context, value, options, assignments, entry);
+                            case "test-repair" -> {
+                                // This response cannot supply a title, statement, plan, assignments or examples.
+                                json.mapper().treeToValue(value, TestRepair.class);
+                                var candidate = json.mapper().createObjectNode();
+                                candidate.set("examples", context.path("cases").path("examples").deepCopy());
+                                candidate.set("tests", value.path("tests"));
+                                validateCases(problem, context, candidate, options, assignments, entry);
+                                // The next critic sees the corrected candidate, without the previous critic's opinion.
+                                context.remove("testRepairFeedback");
+                            }
+                            default -> { audit.set("reviewOpinion", value); validateReview(value); }
+                        }
+                        break;
+                    } catch (QualityFailure invalid) {
+                        if (name.equals("review") && reviewRepairsUsed < reviewRepairAttempts && testsOnlyReviewFailure(value)) {
+                            entry.put("status", "REJECTED_FOR_TEST_REPAIR");
+                            context.set("testRepairFeedback", value.deepCopy());
+                            sequence.add(phase + 1, "test-repair");
+                            sequence.add(phase + 2, "review");
+                            audit.put("reviewRepairsUsed", ++reviewRepairsUsed);
+                            break;
+                        }
+                        if (!name.equals("cases") || invalid.code.isEmpty() || attempt >= caseRepairAttempts) throw invalid;
+                        entry.put("status", "REJECTED_FOR_REPAIR").put("errorCode", invalid.code).put("error", invalid.getMessage());
+                        repairFeedback = json.mapper().createObjectNode().put("code", invalid.code).put("message", invalid.getMessage());
+                        ((ObjectNode) repairFeedback).set("details", invalid.details);
+                        ((ObjectNode) repairFeedback).set("previousCandidate", value);
+                        context.remove("cases");
                     }
-                    case "coverage" -> {
-                        validatePlan(value, options); context.set("coverage", value);
-                        assignments = TestAssignment.forPlan(goalIds(value), options);
-                        context.set("testAssignments", json.mapper().valueToTree(assignments));
-                    }
-                    case "cases" -> { validateCases(problem, context, value, options, assignments); }
-                    default -> { audit.set("reviewOpinion", value); validateReview(value); }
                 }
             }
             audit.put("status", "ACCEPTED_FOR_HUMAN_REVIEW");
@@ -91,9 +147,13 @@ public final class StagedProblemEnricher implements ProblemEnricher {
             // JSON parser diagnostics may contain generated text; expose only controlled messages.
             String message = invalid instanceof QualityFailure ? invalid.getMessage()
                     : invalid instanceof pl.codelobby.scraper.http.HttpApiException ? invalid.getMessage()
+                    : invalid instanceof pl.codelobby.scraper.http.HttpTransportException ? invalid.getMessage()
                     : "invalid or incomplete stage response; inspect the saved attempt";
             audit.put("errorType", invalid.getClass().getSimpleName()).put("error", message);
-            throw new GenerationRejectedException(stage, message, audit);
+            if (invalid instanceof pl.codelobby.scraper.http.HttpTransportException transport)
+                audit.put("errorCode", transport.reason().name());
+            if (invalid instanceof QualityFailure quality && !quality.code.isEmpty()) audit.put("errorCode", quality.code);
+            throw new GenerationRejectedException(stage, message, audit, invalid);
         }
     }
 
@@ -115,7 +175,7 @@ public final class StagedProblemEnricher implements ProblemEnricher {
     }
 
     private void validateCases(Problem problem, ObjectNode context, JsonNode value, GenerationOptions options,
-                               List<TestAssignment> assignments) throws IOException {
+                               List<TestAssignment> assignments, ObjectNode auditEntry) throws IOException {
         var wire = json.mapper().treeToValue(value, AssignedCases.class);
         var expectedIds = new HashSet<String>(); assignments.forEach(a -> expectedIds.add(a.id()));
         if (!wire.tests().keySet().equals(expectedIds))
@@ -154,15 +214,40 @@ public final class StagedProblemEnricher implements ProblemEnricher {
         }
         var sourceExamples = SourceExampleInputs.parse(problem, json);
         var uniqueExamples = new HashSet<List<JsonNode>>();
-        for (var example : rewrite.examples()) {
-            if (!uniqueExamples.add(example.arguments())) throw new QualityFailure("duplicate generated examples");
-            if (sourceExamples.isPresent() && sourceExamples.get().contains(example.arguments()))
-                throw new QualityFailure("a generated example repeats a source input");
+        var selection = auditEntry.putObject("exampleSelection").put("policy", EXAMPLE_SELECTION_POLICY)
+                .put("sourceInputsParsed", sourceExamples.isPresent()).put("candidateCount", rewrite.examples().size());
+        var omitted = selection.putArray("omitted");
+        var selected = json.mapper().createArrayNode();
+        for (int index = 0; index < rewrite.examples().size(); index++) {
+            var example = rewrite.examples().get(index);
+            String reason = sourceExamples.isPresent() && sourceExamples.get().contains(example.arguments())
+                    ? "SOURCE_INPUT" : !uniqueExamples.add(example.arguments()) ? "DUPLICATE_GENERATED_INPUT" : "";
+            if (!reason.isEmpty()) omitted.addObject().put("index", index).put("reason", reason);
+            else selected.add(value.path("examples").get(index).deepCopy());
         }
-        var uniqueTests = new HashSet<List<JsonNode>>();
+        selection.put("selectedCount", selected.size());
+        if (selected.isEmpty()) throw new QualityFailure("NO_NOVEL_EXAMPLES",
+                "no novel examples remain after selecting distinct non-source inputs", selection.deepCopy());
+        // Keep values and explanations intact. The reviewer receives only the selected presentation examples.
+        expanded.set("examples", selected);
+        var uniqueTests = new LinkedHashMap<List<JsonNode>, String>();
+        var duplicates = json.mapper().createArrayNode();
         for (var test : rewrite.tests()) {
-            if (!uniqueTests.add(test.arguments())) throw new QualityFailure("duplicate generated test inputs");
+            String first = uniqueTests.putIfAbsent(test.arguments(), test.id());
+            if (first != null) duplicates.addObject().put("firstId", first).put("duplicateId", test.id());
         }
+        if (!duplicates.isEmpty()) throw new QualityFailure("DUPLICATE_TEST_INPUTS", "duplicate generated test inputs", duplicates);
+    }
+
+    private ObjectNode sourceExampleNovelty(Problem problem) {
+        var original = SourceExampleInputs.parse(problem, json);
+        var novelty = json.mapper().createObjectNode().put("sourceInputsParsed", original.isPresent());
+        var forbidden = novelty.putArray("forbiddenExampleArguments");
+        original.ifPresent(vectors -> vectors.forEach(vector -> {
+            var arguments = forbidden.addObject();
+            for (int i = 0; i < vector.size(); i++) arguments.set(problem.contract().parameters().get(i).name(), vector.get(i));
+        }));
+        return novelty;
     }
 
     private ProblemDraft.Rewrite decodeRewrite(Problem problem, ObjectNode context) throws IOException {
@@ -180,8 +265,18 @@ public final class StagedProblemEnricher implements ProblemEnricher {
     private void validateReview(JsonNode value) throws IOException {
         var review = json.mapper().treeToValue(value, Review.class);
         if (!review.checks().keySet().equals(Set.copyOf(QualitySchemas.REVIEW_CHECKS))) throw new QualityFailure("missing review checks");
+        if (review.checks().values().stream().anyMatch(v -> !Set.of("PASS", "FAIL", "UNCERTAIN").contains(v)))
+            throw new QualityFailure("invalid review verdict");
         if (!review.issues().isEmpty() || review.checks().values().stream().anyMatch(v -> !"PASS".equals(v)))
             throw new QualityFailure("the AI reviewer reported a failure or uncertainty; human review required");
+    }
+    private boolean testsOnlyReviewFailure(JsonNode value) throws IOException {
+        var review = json.mapper().treeToValue(value, Review.class);
+        if (!review.checks().keySet().equals(Set.copyOf(QualitySchemas.REVIEW_CHECKS))
+                || review.checks().values().stream().anyMatch(v -> !Set.of("PASS", "FAIL", "UNCERTAIN").contains(v))) return false;
+        for (String fixed : List.of("statementEquivalence", "constraintsPreserved", "exampleConsistency", "examplesNovel"))
+            if (!"PASS".equals(review.checks().get(fixed))) return false;
+        return !"PASS".equals(review.checks().get("testConsistency")) || !"PASS".equals(review.checks().get("coverageAdequate"));
     }
     private static List<String> goalIds(JsonNode plan) {
         var ids = new ArrayList<String>(); plan.path("goals").forEach(g -> ids.add(g.path("id").asText())); return ids;
@@ -199,13 +294,19 @@ public final class StagedProblemEnricher implements ProblemEnricher {
     private static void requireText(String value, int limit, String field) throws QualityFailure {
         if (value == null || value.isBlank() || value.length() > limit) throw new QualityFailure("invalid " + field);
     }
-    private static final class QualityFailure extends IOException { QualityFailure(String message) { super(message); } }
+    private static final class QualityFailure extends IOException {
+        private final String code;
+        private final JsonNode details;
+        QualityFailure(String message) { this("", message, com.fasterxml.jackson.databind.node.NullNode.instance); }
+        QualityFailure(String code, String message, JsonNode details) { super(message); this.code = code; this.details = details; }
+    }
     public record Editorial(String title, String statement) {}
     public record Goal(String id, String rule, String rationale) {}
     public record Coverage(List<Goal> goals) {}
     public record Cases(List<RewriteCodec.ModelExample> examples, List<CoveredTest> tests) {}
     public record AssignedCases(List<RewriteCodec.ModelExample> examples, Map<String, TestValues> tests) {}
     public record TestValues(Map<String, JsonNode> arguments, JsonNode expected, ProblemDraft.Comparison comparison, String purpose) {}
+    public record TestRepair(Map<String, TestValues> tests) {}
     public record CoveredTest(String id, ProblemDraft.Visibility visibility, Map<String, JsonNode> arguments,
                               JsonNode expected, ProblemDraft.Comparison comparison, String purpose, List<String> coverageIds) {}
     public record Review(Map<String, String> checks, List<String> issues) {}

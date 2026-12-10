@@ -7,26 +7,21 @@ import picocli.CommandLine.ParentCommand;
 import pl.codelobby.scraper.ai.BackendRegistry;
 import pl.codelobby.scraper.ai.BackendSettings;
 import pl.codelobby.scraper.ai.GenerationOptions;
+import pl.codelobby.scraper.ai.GenerationInstructions;
 import pl.codelobby.scraper.ai.gemini.GeminiClient;
 import pl.codelobby.scraper.ai.gemini.GeminiConnectionCheck;
 import pl.codelobby.scraper.app.DraftService;
 import pl.codelobby.scraper.app.FetchService;
-import pl.codelobby.scraper.export.CodeLobbyJavaExporter;
-import pl.codelobby.scraper.export.ProblemExporter;
-import pl.codelobby.scraper.export.UniversalJsonExporter;
+import pl.codelobby.scraper.export.ExporterRegistry;
 import pl.codelobby.scraper.http.JdkJsonTransport;
 import pl.codelobby.scraper.io.JsonFiles;
 import pl.codelobby.scraper.model.Problem;
 import pl.codelobby.scraper.model.ProblemDraft;
 import pl.codelobby.scraper.source.ProblemSource;
-import pl.codelobby.scraper.source.leetcode.LeetCodeNormalizer;
-import pl.codelobby.scraper.source.leetcode.LeetCodeSource;
+import pl.codelobby.scraper.source.SourceRegistry;
 import pl.codelobby.scraper.validation.BasicProblemVerifier;
 import pl.codelobby.scraper.validation.CompositeProblemVerifier;
 import pl.codelobby.scraper.validation.ProblemVerifier;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.net.http.HttpClient;
 import java.net.URI;
@@ -34,22 +29,30 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
 
 /** Composition root: concrete adapters are selected here, not inside application services. */
 @Command(name = "codelobby-scraper", mixinStandardHelpOptions = true, version = "0.2.0",
         description = "LeetCode snapshots, AI-assisted drafts and local CodeLobby exports.",
-        subcommands = {Main.Fetch.class, Main.Generate.class, Main.Verify.class, Main.Export.class, Main.Backends.class, Main.CheckGemini.class})
+        subcommands = {RunCommand.class, Main.Fetch.class, Main.Generate.class, Main.Verify.class, Main.Export.class, Main.Backends.class, Main.CheckGemini.class})
 public final class Main implements Runnable {
     private final BackendRegistry backends;
+    private final SourceRegistry sources;
+    private final ExporterRegistry exporters;
     private final Function<String, String> environment;
 
     public Main() { this(BackendRegistry.discover(), System::getenv); }
     public Main(BackendRegistry backends, Function<String, String> environment) {
-        this.backends = backends; this.environment = environment;
+        this(backends, SourceRegistry.discover(), ExporterRegistry.standard(new JsonFiles()), environment);
     }
+    public Main(BackendRegistry backends, SourceRegistry sources, ExporterRegistry exporters, Function<String, String> environment) {
+        this.backends = backends; this.sources = sources; this.exporters = exporters; this.environment = environment;
+    }
+    BackendRegistry backends() { return backends; }
+    SourceRegistry sources() { return sources; }
+    ExporterRegistry exporters() { return exporters; }
+    Function<String, String> environment() { return environment; }
     @Override public void run() { new CommandLine(this).usage(System.out); }
 
     public static void main(String[] args) { System.exit(commandLine().execute(args)); }
@@ -57,7 +60,11 @@ public final class Main implements Runnable {
         return commandLine(BackendRegistry.discover(), System::getenv);
     }
     public static CommandLine commandLine(BackendRegistry backends, Function<String, String> environment) {
-        CommandLine cli = new CommandLine(new Main(backends, environment));
+        return commandLine(backends, SourceRegistry.discover(), ExporterRegistry.standard(new JsonFiles()), environment);
+    }
+    public static CommandLine commandLine(BackendRegistry backends, SourceRegistry sources,
+                                          ExporterRegistry exporters, Function<String, String> environment) {
+        CommandLine cli = new CommandLine(new Main(backends, sources, exporters, environment));
         cli.setCaseInsensitiveEnumValuesAllowed(true);
         cli.setExecutionExceptionHandler((error, command, parseResult) -> {
             if (error instanceof InterruptedException) {
@@ -84,7 +91,7 @@ public final class Main implements Runnable {
         }
     }
 
-    private static ProblemVerifier verifier(JsonFiles json) {
+    static ProblemVerifier verifier(JsonFiles json) {
         return new CompositeProblemVerifier(List.of(new BasicProblemVerifier(json)));
     }
 
@@ -118,6 +125,7 @@ public final class Main implements Runnable {
     @Command(name = "fetch", mixinStandardHelpOptions = true,
             description = "Fetch free LeetCode questions, preserving raw responses and normalized JSON.")
     public static final class Fetch implements Callable<Integer> {
+        @ParentCommand Main parent;
         @Option(names = "--source", defaultValue = "leetcode") String source;
         @Option(names = "--slug", split = ",", description = "Explicit slugs; may be repeated or comma-separated.") List<String> slugs;
         @Option(names = "--limit", defaultValue = "10", description = "Number of free catalog questions (1..1000).") int limit;
@@ -127,7 +135,7 @@ public final class Main implements Runnable {
         @Option(names = "--refresh", description = "Refetch raw snapshots; existing drafts are preserved.") boolean refresh;
         @Option(names = "--request-interval-ms", defaultValue = "1500") long interval;
         @Override public Integer call() throws Exception {
-            if (!"leetcode".equals(source)) throw new IllegalArgumentException("Available source: leetcode");
+            var provider = parent.sources.require(source);
             if (interval < 500 || interval > 60000) throw new IllegalArgumentException("request-interval-ms must be 500..60000");
             difficulty = difficulty.toUpperCase(Locale.ROOT);
             if (!List.of("", "EASY", "MEDIUM", "HARD").contains(difficulty)) throw new IllegalArgumentException("Invalid difficulty");
@@ -137,10 +145,10 @@ public final class Main implements Runnable {
             try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
                     .followRedirects(HttpClient.Redirect.NEVER).build()) {
                 var transport = new JdkJsonTransport(http, json, Duration.ofSeconds(30), 3, interval);
-                var adapter = new LeetCodeSource(transport, json);
-                List<String> chosen = slugs == null || slugs.isEmpty() ? adapter.discover(selection) : slugs;
-                chosen.forEach(LeetCodeSource::validateSlug);
-                var service = new FetchService(adapter, new LeetCodeNormalizer(json, Clock.systemUTC()), json);
+                var adapter = provider.configure(transport, json, Clock.systemUTC());
+                List<String> chosen = slugs == null || slugs.isEmpty() ? adapter.source().discover(selection)
+                        : slugs.stream().map(provider::resolveReference).toList();
+                var service = new FetchService(adapter.source(), adapter.normalizer(), json);
                 var report = service.fetch(chosen, output, refresh);
                 System.out.println("Processed " + report.entries().size() + " questions. Report: " + output.resolve("fetch-report.json"));
                 return report.hasFailures() ? 1 : 0;
@@ -177,15 +185,7 @@ public final class Main implements Runnable {
             var options = new GenerationOptions(selectedModel, locale, language.toUpperCase(Locale.ROOT), publicTests, hiddenTests, maxOutputTokens);
             var json = new JsonFiles();
             Problem problem = json.read(input, Problem.class);
-            String prompt;
-            try (var stream = Main.class.getResourceAsStream("/prompts/" + DraftService.PROMPT_VERSION + ".txt")) {
-                if (stream == null) throw new IOException("Bundled prompt missing");
-                prompt = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-            }
-            if (promptFile != null) {
-                if (Files.size(promptFile) > 32000) throw new IllegalArgumentException("Additional prompt exceeds 32 KiB");
-                prompt += "\nAdditional editorial requirements (preserve all rules above):\n" + Files.readString(promptFile);
-            }
+            String prompt = GenerationInstructions.load(promptFile);
             // Validate supported types before contacting any backend.
             pl.codelobby.scraper.ai.RewriteSchema.forProblem(problem);
             try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
@@ -218,6 +218,7 @@ public final class Main implements Runnable {
     @Command(name = "export", mixinStandardHelpOptions = true,
             description = "Export a local draft; no database writes or backend requests are performed.")
     public static final class Export implements Callable<Integer> {
+        @ParentCommand Main parent;
         @Option(names = {"--input", "-i"}, required = true) Path input;
         @Option(names = {"--output", "-o"}, defaultValue = "export") Path output;
         @Option(names = "--target", defaultValue = "universal-v1") String target;
@@ -228,10 +229,7 @@ public final class Main implements Runnable {
             if (report.hasFailures()) throw new IllegalArgumentException("Draft failed structural validation; run verify");
             var checked = new ProblemDraft(draft.schemaVersion(), draft.revisionId(), draft.original(), draft.rewrite(),
                     draft.generation(), report, "NEEDS_REVIEW");
-            Map<String, ProblemExporter> exporters = Map.of("universal-v1", new UniversalJsonExporter(json),
-                    "codelobby-java-v1", new CodeLobbyJavaExporter(json));
-            var exporter = exporters.get(target);
-            if (exporter == null) throw new IllegalArgumentException("Targets: " + String.join(", ", exporters.keySet()));
+            var exporter = parent.exporters.require(target);
             System.out.println("Exported draft: " + exporter.export(checked, output));
             System.out.println("NEEDS_REVIEW. Review manifest/provenance before importing into CodeLobby.");
             return 0;

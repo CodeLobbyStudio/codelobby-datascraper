@@ -21,6 +21,7 @@ public final class QualityFixtures {
                     "test002":{"arguments":{"nums":[1]},"expected":1,
                     "comparison":"EXACT","purpose":"Nonempty"}}}
                     """);
+            case "test-repair" -> json.mapper().createObjectNode().set("tests", reply("cases", json).path("tests").deepCopy());
             case "review" -> {
                 var review = json.mapper().createObjectNode(); var checks = review.putObject("checks");
                 QualitySchemas.REVIEW_CHECKS.forEach(c -> checks.put(c, "PASS")); review.putArray("issues"); yield review;

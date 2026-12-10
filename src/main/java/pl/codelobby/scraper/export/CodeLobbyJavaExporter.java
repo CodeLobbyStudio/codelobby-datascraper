@@ -17,15 +17,34 @@ public final class CodeLobbyJavaExporter implements ProblemExporter {
     public CodeLobbyJavaExporter(JsonFiles json) { this.json = json; }
     @Override public String profile() { return "codelobby-java-v1"; }
 
-    @Override public Path export(ProblemDraft draft, Path destination) throws IOException {
-        var contract = draft.original().contract();
+    @Override public void validateSource(Problem problem) {
+        var contract = problem.contract();
         if (!"METHOD".equals(contract.kind()) || contract.parameters().size() > 8)
             throw new IllegalArgumentException("Runner requires a method with at most eight parameters");
+        if (!Set.of("EASY", "MEDIUM", "HARD").contains(problem.difficulty()))
+            throw new IllegalArgumentException("Unsupported backend difficulty");
+        JavaValues.identifier(contract.methodName()); JavaValues.type(contract.returnType());
+        for (var parameter : contract.parameters()) {
+            JavaValues.identifier(parameter.name()); JavaValues.type(parameter.type());
+        }
+    }
+
+    @Override public String generationRequirements() {
+        return """
+                Target: codelobby-java-v1. Runner compares exact, typed return values and array contents.
+                It cannot express unordered answers, alternative valid results or floating-point tolerance.
+                Preserve the ORIGINAL evaluation rules. Never impose an order or choose EXACT merely to fit this target.
+                The reviewer must report FAIL or UNCERTAIN if the candidate relies on unsupported evaluation semantics.
+                A matching signature is not proof that the original problem is compatible with this target.
+                """;
+    }
+
+    @Override public Path export(ProblemDraft draft, Path destination) throws IOException {
+        validateSource(draft.original());
+        var contract = draft.original().contract();
         if (!"JAVA".equals(draft.generation().language())) throw new IllegalArgumentException("JAVA drafts only");
         if (draft.rewrite().tests().stream().anyMatch(t -> t.comparison() != ProblemDraft.Comparison.EXACT))
             throw new IllegalArgumentException("Runner cannot express UNORDERED_ARRAY; export universal-v1 or extend the runner");
-        if (!Set.of("EASY", "MEDIUM", "HARD").contains(draft.original().difficulty()))
-            throw new IllegalArgumentException("Unsupported backend difficulty");
         String method = JavaValues.identifier(contract.methodName());
         String returnType = JavaValues.type(contract.returnType());
         var signature = new StringJoiner(", ");
@@ -78,8 +97,9 @@ public final class CodeLobbyJavaExporter implements ProblemExporter {
                     .append(JavaValues.literal(contract.returnType(), test.expected(), json));
             for (int i = 0; i < contract.parameters().size(); i++) {
                 String type = contract.parameters().get(i).type();
-                // Casting each argument also avoids String[]/Object... varargs expansion.
-                code.append(", (Object) ").append(JavaValues.literal(type, test.arguments().get(i), json));
+                // Parentheses make signed scalar literals valid reference-cast operands.
+                // The Object cast also prevents String[]/Object... varargs expansion.
+                code.append(", (Object) (").append(JavaValues.literal(type, test.arguments().get(i), json)).append(')');
             }
             code.append(");\n");
         }

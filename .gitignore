@@ -4,6 +4,7 @@
 /.idea/
 *.iml
 .env
+/scraper-config.json
 *.log
 
 /examples/
