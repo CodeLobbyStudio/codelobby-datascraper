@@ -83,6 +83,26 @@ class CodeLobbyJavaExporterTest {
         compileFixtureFiles(payload.languages().getFirst().files());
     }
 
+    @Test void rejectsExplicitCustomJudgeAndAlternativeOrderEvenWhenGeneratedTestsUseExactComparison() throws Exception {
+        var base = TestFixtures.problem();
+        for (String html : List.of("<p>Modify the input, then return its length.</p><h3>Custom <b>Judge</b>:</h3><p>Check modified input too.</p>",
+                "<p>You can return the answer in any order.</p>")) {
+            var p = new Problem(base.schemaVersion(), base.id(), base.provenance(), base.title(), base.difficulty(), base.tags(), html,
+                    "ignored stale text", base.contract(), base.starterCode(), base.exampleInputsRaw());
+            var exporter = new CodeLobbyJavaExporter(json);
+            assertThrows(IllegalArgumentException.class, () -> exporter.validateSource(p));
+            assertThrows(IllegalArgumentException.class, () -> exporter.export(TestFixtures.draft(json, p, TestFixtures.rewrite(json)), root));
+        }
+        try (var files = Files.list(root)) { assertEquals(0, files.count()); }
+    }
+    @Test void inputOrderOrOptionalInPlaceOptimizationDoesNotImplyUnsupportedEvaluation() {
+        var base = TestFixtures.problem();
+        String html = "<p>Return the sum.</p><p>The inputs may be in any order.</p><p>Follow-up: can you do it in-place?</p>";
+        var p = new Problem(base.schemaVersion(), base.id(), base.provenance(), base.title(), base.difficulty(), base.tags(), html,
+                base.statementText(), base.contract(), base.starterCode(), base.exampleInputsRaw());
+        assertDoesNotThrow(() -> new CodeLobbyJavaExporter(json).validateSource(p));
+    }
+
     private void compileFixtureFiles(List<CodeLobbyJavaExporter.TaskFile> files) throws IOException {
         Path compile = Files.createTempDirectory(root, "compile-");
         Path stub = compile.resolve("codelobby/testing/Cases.java");

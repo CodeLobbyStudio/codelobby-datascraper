@@ -6,7 +6,10 @@ constraintsPreserved: no changed domain, guarantee, order, indexing, mutation or
 exampleConsistency: all example values and explanations match the original task.
 testConsistency: every test input is admissible and its expected result is correct under the original specification.
 coverageAdequate: actual cases cover the stated goals and independent rule violations. Labels alone are not coverage.
+Plans and cases must obey caseDataLimits for explicit literals; do not demand an unrepresentable maximum-size case.
+Smaller representative cases do not establish large-scale performance. Do not narrow the source domain to fit the limits.
 The application's testAssignments/coverageIds are required goals, not verified claims. Read each rule AND rationale.
+Empty coverageIds denotes an additional case, not a missing obligation. Every declared goal must still be exercised by its assigned test.
 Check every assigned input against its obligation, including words such as ONLY, ALL, unmatched, ordered and nested.
 Try simple WRONG strategies (constant output, input size/parity, counts without ordering, checking only endpoints).
 If a wrong strategy is likely to pass every provided test although an original example disproves it, mark coverage FAIL.

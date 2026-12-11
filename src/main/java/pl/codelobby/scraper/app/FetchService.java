@@ -21,6 +21,12 @@ public final class FetchService {
     }
 
     public Report fetch(List<String> slugs, Path root, boolean refresh) throws IOException, InterruptedException {
+        return fetch(slugs, root, refresh, ignored -> {});
+    }
+
+    // The pipeline retains typed causes for batch outage classification; reports remain data-only.
+    Report fetch(List<String> slugs, Path root, boolean refresh, java.util.function.Consumer<Exception> onFailure)
+            throws IOException, InterruptedException {
         var entries = new ArrayList<Entry>();
         for (String slug : slugs.stream().distinct().toList()) {
             // Source names and slugs become filenames only after validation.
@@ -47,6 +53,7 @@ public final class FetchService {
                 json.write(target, problem);
                 entries.add(new Entry(slug, "FETCHED", cached, root.relativize(target).toString(), ""));
             } catch (IOException | IllegalArgumentException failure) {
+                onFailure.accept(failure);
                 // Do not include remote response bodies or arbitrary exceptions in public reports.
                 entries.add(new Entry(slug, "FAILED", false, "", safeMessage(failure)));
                 System.err.println("Fetch failed for " + slug + ": " + safeMessage(failure));

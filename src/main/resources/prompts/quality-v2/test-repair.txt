@@ -4,7 +4,9 @@ The reviewer may be mistaken: verify its claims against the original specificati
 Fix incorrect inputs, expected values, explanations in test purposes and missing actual coverage identified by that review.
 If an input does not exercise its assigned goal, choose a different admissible input and determine its correct expected result.
 Use the SAME testAssignments, IDs, argument names, types and requested comparison semantics. Return every required test ID exactly once.
+Assignments with empty coverageIds are additional distinct admissible cases; they must not repeat a singleton mandatory input.
 Keep unaffected tests unchanged unless a change is necessary to preserve unique inputs or fulfill an assigned goal.
 Every test input must be unique and within the original constraints. Recheck the whole corrected suite for consistency.
+Keep arguments and expected values within caseDataLimits for explicit JSON data; do not expand a large-scale input.
 Do not return or modify title, statement, presentation examples, coverage plan, assignments or review verdicts.
 The application preserves those fields and will submit the corrected suite to a separate review. Do not claim execution or proof.

@@ -37,6 +37,15 @@ public record PipelineConfiguration(Integer schemaVersion, String backend, Strin
         return new PipelineConfiguration(null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
+    /** Complete, non-secret snapshot used to resume a batch without current CLI/env defaults. */
+    public static PipelineConfiguration snapshot(Resolved resolved) {
+        var generation = resolved.generation();
+        return new PipelineConfiguration(1, resolved.backend(), generation.model(), resolved.backendSettings().thinkingLevel(),
+                resolved.backendSettings().ollamaBaseUrl(), generation.locale(), generation.language(), generation.publicTests(),
+                generation.hiddenTests(), generation.maxOutputTokens(), Math.toIntExact(resolved.requestTimeout().toSeconds()),
+                resolved.requestIntervalMs(), resolved.backendSettings().caseRepairAttempts(), resolved.backendSettings().reviewRepairAttempts());
+    }
+
     public static PipelineConfiguration load(Path explicit, JsonFiles json) throws IOException {
         Path path = explicit == null ? Path.of("scraper-config.json") : explicit;
         if (explicit == null && !Files.exists(path)) return empty();

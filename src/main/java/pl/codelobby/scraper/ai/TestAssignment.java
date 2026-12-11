@@ -8,6 +8,7 @@ import java.util.Locale;
 
 /** Required coverage obligations assigned by the application, not claims made by the model. */
 public record TestAssignment(String id, ProblemDraft.Visibility visibility, List<String> coverageIds) {
+    public static final String POLICY = "mandatory-once-plus-extra-v1";
     public TestAssignment { coverageIds = List.copyOf(coverageIds); }
 
     public static List<TestAssignment> forPlan(List<String> goalIds, GenerationOptions options) {
@@ -18,7 +19,8 @@ public record TestAssignment(String id, ProblemDraft.Visibility visibility, List
         for (int i = 0; i < total; i++) {
             assignments.add(new TestAssignment(String.format(Locale.ROOT, "test%03d", i + 1),
                     i < options.publicTests() ? ProblemDraft.Visibility.PUBLIC : ProblemDraft.Visibility.HIDDEN,
-                    List.of(goalIds.get(i % goalIds.size()))));
+                    // A goal may admit only one input. Repeating it would conflict with input uniqueness.
+                    i < goalIds.size() ? List.of(goalIds.get(i)) : List.of()));
         }
         return List.copyOf(assignments);
     }

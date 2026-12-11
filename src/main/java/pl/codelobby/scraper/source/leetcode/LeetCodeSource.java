@@ -26,7 +26,8 @@ public final class LeetCodeSource implements ProblemSource {
         int skip = 0;
         while (result.size() < selection.limit()) {
             ObjectNode variables = json.mapper().createObjectNode();
-            variables.put("categorySlug", "all-code-essentials").put("limit", 50).put("skip", skip);
+            // This scraper generates function tasks; the all-category catalog also includes SQL exercises.
+            variables.put("categorySlug", "algorithms").put("limit", 50).put("skip", skip);
             ObjectNode filters = variables.putObject("filters");
             if (!selection.difficulty().isBlank()) filters.put("difficulty", selection.difficulty());
             if (!selection.tag().isBlank()) filters.putArray("tags").add(selection.tag());

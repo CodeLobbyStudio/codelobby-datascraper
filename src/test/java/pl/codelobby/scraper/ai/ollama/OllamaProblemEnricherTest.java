@@ -3,6 +3,7 @@ package pl.codelobby.scraper.ai.ollama;
 import org.junit.jupiter.api.Test;
 import pl.codelobby.scraper.TestFixtures;
 import pl.codelobby.scraper.ai.GenerationOptions;
+import pl.codelobby.scraper.ai.AiResponseException;
 import pl.codelobby.scraper.io.JsonFiles;
 import java.io.IOException;
 import java.net.URI;
@@ -32,9 +33,16 @@ class OllamaProblemEnricherTest {
         var result = adapter.enrich(TestFixtures.problem(), options, "prompt");
         assertEquals(300, result.totalTokens()); assertEquals("Title", result.rewrite().title());
     }
-    @Test void rejectsTruncatedOutput() {
-        var adapter = new OllamaProblemEnricher((u,h,b) -> json.tree("{\"done\":true,\"done_reason\":\"length\"}"), json, endpoint);
-        assertThrows(IOException.class, () -> adapter.enrich(TestFixtures.problem(), options, "prompt"));
+    @Test void rejectsEvenSyntacticallyCompleteJsonWhenProviderReportsOutputLimitAndRetainsEvidence() throws Exception {
+        var response = json.mapper().createObjectNode().put("done", true).put("done_reason", "length").put("eval_count", 4000);
+        response.putObject("message").put("role", "assistant").put("content", VALID);
+        var adapter = new OllamaProblemEnricher((u,h,b) -> response, json, endpoint);
+        var rejected = assertThrows(AiResponseException.class, () -> adapter.enrich(TestFixtures.problem(), options, "prompt"));
+        assertEquals(AiResponseException.Reason.OUTPUT_LIMIT, rejected.reason());
+        assertEquals(4000, rejected.response().path("eval_count").asInt());
+        assertEquals(VALID, rejected.response().path("message").path("content").asText());
+        response.put("done_reason", "stop");
+        assertEquals("length", rejected.response().path("done_reason").asText());
     }
     @Test void acceptsEmptyToolListButRejectsToolInvocations() throws Exception {
         var response = json.mapper().createObjectNode().put("done", true).put("done_reason", "stop");

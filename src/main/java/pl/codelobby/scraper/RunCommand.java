@@ -10,7 +10,6 @@ import pl.codelobby.scraper.app.PipelineService;
 import pl.codelobby.scraper.config.PipelineConfiguration;
 import pl.codelobby.scraper.http.JdkJsonTransport;
 import pl.codelobby.scraper.io.JsonFiles;
-import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,31 +25,15 @@ public final class RunCommand implements Callable<Integer> {
     @Option(names = "--source", required = true, description = "Task URL, or source ID with --slug.") String source;
     @Option(names = "--slug", description = "Task reference when --source is a provider ID.") String slug;
     @Option(names = "--target", required = true) String target;
-    @Option(names = "--config", description = "Partial JSON configuration; otherwise scraper-config.json if present.") Path config;
     @Option(names = {"--output", "-o"}, description = "New or empty output directory; otherwise a unique directory under work/runs.") Path output;
-    @Option(names = "--backend") String backend;
-    @Option(names = "--model") String model;
-    @Option(names = "--thinking-level") String thinking;
-    @Option(names = "--ollama-url") URI ollamaUrl;
-    @Option(names = "--locale") String locale;
-    @Option(names = "--language") String language;
-    @Option(names = "--public-tests") Integer publicTests;
-    @Option(names = "--hidden-tests") Integer hiddenTests;
-    @Option(names = "--max-output-tokens") Integer maxOutputTokens;
-    @Option(names = "--request-timeout-seconds") Integer timeout;
-    @Option(names = "--request-interval-ms") Long interval;
-    @Option(names = "--case-repair-attempts", description = "0 or 1; default 1. One extra cases request for duplicate inputs or missing novel examples.") Integer caseRepairs;
-    @Option(names = "--review-repair-attempts", description = "0 or 1; default 1. Repair tests from review feedback, then review again.") Integer reviewRepairs;
-    @Option(names = "--prompt-file") Path promptFile;
+    @picocli.CommandLine.Mixin PipelineOptions options = new PipelineOptions();
 
     @Override public Integer call() throws Exception {
         var json = new JsonFiles();
         var selection = parent.sources().resolve(source, slug);
         var exporter = parent.exporters().require(target);
-        var overrides = new PipelineConfiguration(null, backend, model, thinking, ollamaUrl, locale, language,
-                publicTests, hiddenTests, maxOutputTokens, timeout, interval, caseRepairs, reviewRepairs);
-        var settings = PipelineConfiguration.load(config, json).resolve(overrides, parent.environment(), parent.backends());
-        String instructions = GenerationInstructions.load(promptFile);
+        var settings = PipelineConfiguration.load(options.config, json).resolve(options.overrides(), parent.environment(), parent.backends());
+        String instructions = GenerationInstructions.load(options.promptFile);
         Clock clock = Clock.systemUTC();
         try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
                 .followRedirects(HttpClient.Redirect.NEVER).build()) {

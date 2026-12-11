@@ -47,18 +47,21 @@ public final class StagedProblemEnricher implements ProblemEnricher {
     }
 
     @Override public String cacheIdentity(Problem problem) throws IOException {
-        return json.hash(Map.of("version", VERSION, "prompts", prompts, "editorialSchema", QualitySchemas.editorial(),
-                "coverageSchema", QualitySchemas.coverage(50), "casesSchema", QualitySchemas.cases(problem,
-                        List.of(new TestAssignment("test001", ProblemDraft.Visibility.PUBLIC, List.of("goal")))),
-                "reviewSchema", QualitySchemas.review(), "exampleSelectionPolicy", EXAMPLE_SELECTION_POLICY,
-                "caseRepairAttempts", caseRepairAttempts, "reviewRepairAttempts", reviewRepairAttempts,
-                "testRepairSchema", QualitySchemas.testRepair(problem,
-                        List.of(new TestAssignment("test001", ProblemDraft.Visibility.PUBLIC, List.of("goal"))))));
+        var assignment = List.of(new TestAssignment("test001", ProblemDraft.Visibility.PUBLIC, List.of("goal")));
+        return json.hash(Map.ofEntries(Map.entry("version", VERSION), Map.entry("prompts", prompts),
+                Map.entry("editorialSchema", QualitySchemas.editorial()), Map.entry("coverageSchema", QualitySchemas.coverage(50)),
+                Map.entry("casesSchema", QualitySchemas.cases(problem, assignment)), Map.entry("reviewSchema", QualitySchemas.review()),
+                Map.entry("exampleSelectionPolicy", EXAMPLE_SELECTION_POLICY), Map.entry("testAssignmentPolicy", TestAssignment.POLICY),
+                Map.entry("caseDataLimits", CaseDataLimits.description()),
+                Map.entry("caseRepairAttempts", caseRepairAttempts), Map.entry("reviewRepairAttempts", reviewRepairAttempts),
+                Map.entry("testRepairSchema", QualitySchemas.testRepair(problem, assignment))));
     }
 
     @Override public Result enrich(Problem problem, GenerationOptions options, String instructions) throws IOException, InterruptedException {
         ObjectNode audit = json.mapper().createObjectNode().put("pipelineVersion", VERSION)
-                .put("exampleSelectionPolicy", EXAMPLE_SELECTION_POLICY).put("caseRepairAttempts", caseRepairAttempts)
+                .put("exampleSelectionPolicy", EXAMPLE_SELECTION_POLICY).put("testAssignmentPolicy", TestAssignment.POLICY)
+                .put("caseDataPolicy", CaseDataLimits.POLICY)
+                .put("caseRepairAttempts", caseRepairAttempts)
                 .put("reviewRepairAttempts", reviewRepairAttempts).put("reviewRepairsUsed", 0);
         var stages = audit.putArray("stages");
         ObjectNode context = (ObjectNode) json.tree(new RewriteCodec(json).input(problem, options));
@@ -90,7 +93,13 @@ public final class StagedProblemEnricher implements ProblemEnricher {
                     var entry = stages.addObject().put("stage", name).put("attempt", stageAttempts.merge(name, 1, Integer::sum));
                     entry.set("request", json.mapper().valueToTree(Map.of("model", options.model(), "instructions", prompt,
                             "input", input, "schema", schema, "maxOutputTokens", options.maxOutputTokens())));
-                    var reply = model.complete(options, prompt, input, schema);
+                    StructuredModel.Reply reply;
+                    try { reply = model.complete(options, prompt, input, schema); }
+                    catch (AiResponseException rejected) {
+                        entry.set("response", rejected.response());
+                        entry.put("status", "PROVIDER_RESPONSE_REJECTED").put("errorCode", rejected.reason().name());
+                        throw rejected;
+                    }
                     entry.set("response", reply.rawResponse());
                     tokens = Math.addExact(tokens, reply.totalTokens()); responseId = reply.responseId(); actualModel = reply.model();
                     JsonNode value = parse(reply.text(), name);
@@ -148,11 +157,13 @@ public final class StagedProblemEnricher implements ProblemEnricher {
             String message = invalid instanceof QualityFailure ? invalid.getMessage()
                     : invalid instanceof pl.codelobby.scraper.http.HttpApiException ? invalid.getMessage()
                     : invalid instanceof pl.codelobby.scraper.http.HttpTransportException ? invalid.getMessage()
+                    : invalid instanceof AiResponseException ? invalid.getMessage()
                     : "invalid or incomplete stage response; inspect the saved attempt";
             audit.put("errorType", invalid.getClass().getSimpleName()).put("error", message);
             if (invalid instanceof pl.codelobby.scraper.http.HttpTransportException transport)
                 audit.put("errorCode", transport.reason().name());
             if (invalid instanceof QualityFailure quality && !quality.code.isEmpty()) audit.put("errorCode", quality.code);
+            if (invalid instanceof AiResponseException response) audit.put("errorCode", response.reason().name());
             throw new GenerationRejectedException(stage, message, audit, invalid);
         }
     }
@@ -197,7 +208,7 @@ public final class StagedProblemEnricher implements ProblemEnricher {
         for (var test : cases.tests()) {
             if (!identifier(test.id()) || !testIds.add(test.id())) throw new QualityFailure("invalid or duplicate test ID");
             if (test.visibility() == ProblemDraft.Visibility.PUBLIC) publicCount++;
-            if (test.coverageIds().isEmpty() || !goals.containsAll(test.coverageIds())
+            if (!goals.containsAll(test.coverageIds())
                     || new HashSet<>(test.coverageIds()).size() != test.coverageIds().size())
                 throw new QualityFailure("test references invalid coverage goals");
             covered.addAll(test.coverageIds());
@@ -206,11 +217,15 @@ public final class StagedProblemEnricher implements ProblemEnricher {
         if (!covered.equals(goals)) throw new QualityFailure("internal assignments do not cover the plan");
         context.set("cases", expanded);
         var rewrite = decodeRewrite(problem, context);
-        for (var example : rewrite.examples()) validateValues(problem, example.arguments(), example.expected());
+        for (int i = 0; i < rewrite.examples().size(); i++) {
+            var example = rewrite.examples().get(i);
+            validateValues(problem, example.arguments(), example.expected(), "example[" + i + "]");
+        }
         for (var test : rewrite.tests()) {
-            validateValues(problem, test.arguments(), test.expected());
+            validateValues(problem, test.arguments(), test.expected(), "test:" + test.id());
             if (test.comparison() == ProblemDraft.Comparison.UNORDERED_ARRAY && !test.expected().isArray())
-                throw new QualityFailure("unordered comparison requires an array result");
+                throw new QualityFailure("INVALID_COMPARISON", "unordered comparison requires an array result",
+                        json.mapper().createObjectNode().put("testId", test.id()).put("returnType", problem.contract().returnType()));
         }
         var sourceExamples = SourceExampleInputs.parse(problem, json);
         var uniqueExamples = new HashSet<List<JsonNode>>();
@@ -282,14 +297,29 @@ public final class StagedProblemEnricher implements ProblemEnricher {
         var ids = new ArrayList<String>(); plan.path("goals").forEach(g -> ids.add(g.path("id").asText())); return ids;
     }
     private static boolean identifier(String value) { return value != null && value.matches("[A-Za-z0-9][A-Za-z0-9_-]{0,63}"); }
-    private static void validateValues(Problem problem, List<JsonNode> arguments, JsonNode expected) throws QualityFailure {
+    private void validateValues(Problem problem, List<JsonNode> arguments, JsonNode expected, String location) throws QualityFailure {
         if (arguments.size() != problem.contract().parameters().size()) throw new QualityFailure("wrong argument count");
         for (int i = 0; i < arguments.size(); i++) {
             if (!pl.codelobby.scraper.model.ValueTypes.matches(problem.contract().parameters().get(i).type(), arguments.get(i)))
-                throw new QualityFailure("invalid argument type");
+                throw invalidValue(location, problem.contract().parameters().get(i).name(),
+                        problem.contract().parameters().get(i).type(), arguments.get(i));
+            validateSize(arguments.get(i), location + "." + problem.contract().parameters().get(i).name());
         }
         if (!pl.codelobby.scraper.model.ValueTypes.matches(problem.contract().returnType(), expected))
-            throw new QualityFailure("invalid expected-result type");
+            throw invalidValue(location, "expected", problem.contract().returnType(), expected);
+        validateSize(expected, location + ".expected");
+    }
+    private void validateSize(JsonNode value, String location) throws QualityFailure {
+        if (!CaseDataLimits.accepts(value)) {
+            var details = json.mapper().createObjectNode().put("location", location);
+            details.set("caseDataLimits", json.mapper().valueToTree(CaseDataLimits.description()));
+            throw new QualityFailure("CASE_DATA_LIMIT", "explicit test data exceeds generation limits at " + location, details);
+        }
+    }
+    private QualityFailure invalidValue(String location, String field, String type, JsonNode value) {
+        var details = json.mapper().createObjectNode().put("location", location).put("field", field).put("requiredType", type);
+        details.set("requiredSchema", pl.codelobby.scraper.model.ValueTypes.schema(type)); details.set("received", value);
+        return new QualityFailure("INVALID_VALUE_TYPE", "invalid value type or numeric range at " + location + "." + field, details);
     }
     private static void requireText(String value, int limit, String field) throws QualityFailure {
         if (value == null || value.isBlank() || value.length() > limit) throw new QualityFailure("invalid " + field);

@@ -35,7 +35,7 @@ import java.util.function.Function;
 /** Composition root: concrete adapters are selected here, not inside application services. */
 @Command(name = "codelobby-scraper", mixinStandardHelpOptions = true, version = "0.2.0",
         description = "LeetCode snapshots, AI-assisted drafts and local CodeLobby exports.",
-        subcommands = {RunCommand.class, Main.Fetch.class, Main.Generate.class, Main.Verify.class, Main.Export.class, Main.Backends.class, Main.CheckGemini.class})
+        subcommands = {RunCommand.class, BatchCommand.class, Main.Fetch.class, Main.Generate.class, Main.Verify.class, Main.Export.class, Main.Backends.class, Main.CheckGemini.class})
 public final class Main implements Runnable {
     private final BackendRegistry backends;
     private final SourceRegistry sources;

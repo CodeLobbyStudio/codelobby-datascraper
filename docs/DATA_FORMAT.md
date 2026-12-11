@@ -113,6 +113,10 @@ Nowe `ai-responses` i `ai-attempts` zawierają obiekt `pipelineVersion: quality-
 z listą `stages`. Każdy etap ma nazwę, żądanie bez nagłówków oraz otrzymaną odpowiedź.
 Etapy to `editorial`, `coverage`, `cases` i `review`. Plan pokrycia, programowe `testAssignments` i rozwinięte przypisania
 `coverageIds` pozostają w audycie; nie zmieniają DTO CodeLobby ani neutralnych testów.
+Audyt zawiera `testAssignmentPolicy: mandatory-once-plus-extra-v1`. Każdy cel ma
+jedno obowiązkowe przypisanie, a dodatkowe testy mają puste `coverageIds` i inne
+unikalne wejścia. Pusty wpis nie jest deklaracją pokrycia. Starsze audyty zachowują
+poprzednie przypisania i nie są przepisywane podczas analizy.
 
 `exampleSelectionPolicy: novel-inputs-v1` identyfikuje dobór przykładów do opisu.
 Etap `cases` zawiera `exampleSelection` z liczbami kandydatur i wybranych przykładów
@@ -138,3 +142,27 @@ Drugi `review` ma `attempt: 2` i otrzymuje poprawione testy bez wcześniejszej o
 Po odrzuceniu nie ma szkicu w `drafts/`; raport `.generation.json` wskazuje audyt próby.
 Starsze pliki odpowiedzi dostawców i szkice nadal można przeglądać, weryfikować
 strukturalnie i eksportować. Nowe `generate` nie używa starego klucza cache.
+
+Audyt zawiera `caseDataPolicy: bounded-inline-v1`, a kontekst etapów `caseDataLimits`.
+To ograniczenia jawnych literałów dla modelu, nie zmiana oryginalnego kontraktu.
+Etap z odebraną, ale odrzuconą odpowiedzią Ollamy ma `status: PROVIDER_RESPONSE_REJECTED`,
+`errorCode` oraz `response` zawierające oryginalny JSON odpowiedzi. Kod `OUTPUT_LIMIT`
+oznacza zgłoszony limit wyjścia; inne kody rozróżniają niepełną odpowiedź, brak tekstu,
+wywołania narzędzi, błędny kształt i jawny błąd usługi. Nie zapisuje się nagłówków
+żądań ani kluczy API. Publiczne formaty szkicu i CodeLobby pozostają bez zmian.
+
+## Punkt kontrolny batcha
+
+`batch-report.json`, wersja `1.0`, zapisuje plan (źródło, cel eksportu, liczbę
+eksportów, budżet prób, filtry, pełną konfigurację, tożsamość backendu i instrukcje),
+hash planu, uporządkowane referencje i historię prób. Plan nie zawiera kluczy API.
+`status` opisuje przebieg całego batcha, a `attempts[].result` wynik konkretnego
+uruchomienia pipeline. `exportPath` jest względne wobec katalogu batcha;
+`exportSha256` obejmuje cały katalog paczki lub pojedynczy eksport universal-v1.
+
+Raport jest indeksem i punktem wznowienia, nie nowym formatem zadania. Eksporty
+zachowują dotychczasowy format `create-task.json` oraz neutralne szkice i manifesty.
+Nie należy ręcznie edytować planu ani historii w celu ponawiania lub zwiększania
+budżetu. Zmiana ukończonej paczki powoduje odrzucenie wznowienia, aby zmienione dane
+nie były automatycznie liczone jako ten sam gotowy eksport. Korektę do importu
+można przygotować w osobnej kopii paczki.
