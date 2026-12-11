@@ -229,11 +229,39 @@ uzyskania pozytywnego werdyktu. Szczegóły opisuje [AI_QUALITY.md](AI_QUALITY.m
 
 `RunCommand` składa zależności, rozwiązuje `PipelineConfiguration` i przekazuje je
 do `PipelineService`. Ta usługa wykonuje pobranie, kontrolę zgodności, generację,
-weryfikację i eksport. CLI i przyszłe przetwarzanie partii mogą korzystać z jednej
+weryfikację i eksport. CLI i przetwarzanie partii korzystają z jednej
 implementacji. Callback etapów pozwala CLI wypisać postęp bez zależności serwisu
-od terminala. Szczegóły konfiguracji, raportu i ograniczeń opisuje [PIPELINE.md](PIPELINE.md).
+od terminala. Konfigurację i obsługę raportów opisuje [README](../README.md).
 
 Wstępna kontrola formatu jest metodą strategii eksportera. Nie duplikujemy ograniczeń
 CodeLobby w CLI. Reguły oceniania eksportera są dołączane do promptów i uczestniczą
 w fingerprintach. Pipeline korzysta z tego samego kompozytu weryfikatorów co
 dotychczasowe polecenia; dodanie kontroli w composition root obejmie także `run`.
+
+`JavaEvaluationCompatibility` zachowawczo odrzuca jawne angielskie reguły oceniania,
+których runner porównujący wyłącznie wynik nie potrafi wyrazić: sekcje Custom Judge
+i zezwolenie na dowolną kolejność odpowiedzi. Kontrola jest wspólna dla preflight
+oraz samodzielnego eksportu. Nie wybiera arbitralnej poprawnej kolejności ani nie
+zamienia wymaganej mutacji argumentu na samo liczenie elementów. Nie zastępuje
+pełnej analizy semantyki: inne sformułowania lub języki mogą pozostać nierozpoznane.
+
+## Przetwarzanie partii
+
+`BatchCommand` jest osobnym adapterem CLI. `PipelineOptions` to wspólny mixin
+opcji `run` i `batch`, a rozstrzyganie konfiguracji nadal należy do
+`PipelineConfiguration`. Metoda snapshot zapisuje komplet niesekretnych ustawień,
+aby wznowienie nie zależało od zmienionych wartości domyślnych.
+
+`BatchService` jest koordynatorem korzystającym z `ProblemSource.discover` i
+`PipelineService`, zamiast wywoływać procesy CLI lub kopiować logikę generacji.
+Strategie źródła, backendu i eksportera pozostają wymienne. `BatchFailurePolicy`
+oddziela politykę pomijania kandydata od awarii infrastruktury. Pipeline zachowuje
+typowane przyczyny błędów pobierania; nie trzeba klasyfikować tekstu komunikatów.
+
+Niemutowalny `BatchPlan` jest specyfikacją zadania, a `BatchReport` punktem
+kontrolnym zapisanym przez istniejący atomowy `JsonFiles.write`. Zapis przed próbą
+zapewnia ograniczenie budżetu także po awarii. Osobne katalogi prób zachowują audyt.
+Wznowienie odzyskuje ukończony pipeline albo zaczyna przerwane zadanie od nowa;
+nie wznawia pojedynczego żądania AI. `ExportFingerprint` sprawdza integralność
+ukończonych eksportów, a blokada plikowa wyklucza dwóch koordynatorów dla tego
+samego katalogu. Nie jest to dowód semantycznej poprawności danych.

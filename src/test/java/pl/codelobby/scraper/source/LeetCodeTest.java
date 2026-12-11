@@ -42,6 +42,7 @@ class LeetCodeTest {
         var skips = new ArrayList<Integer>();
         var source = new LeetCodeSource((uri, headers, body) -> {
             int skip = body.path("variables").path("skip").asInt(); skips.add(skip);
+            assertEquals("algorithms", body.path("variables").path("categorySlug").asText());
             assertEquals("EASY", body.path("variables").path("filters").path("difficulty").asText());
             return json.tree(skip == 0 ? """
                     {"data":{"questionList":{"totalNum":3,"data":[

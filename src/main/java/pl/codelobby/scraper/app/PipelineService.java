@@ -17,7 +17,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 
-/** Single-task application service, reusable by a future batch coordinator. */
+/** Single-task application service, shared by run and the batch coordinator. */
 public final class PipelineService {
     public enum Stage { FETCH, COMPATIBILITY, GENERATE, VERIFY, EXPORT }
     private final ProblemSourceProvider.Adapter source;
@@ -49,8 +49,9 @@ public final class PipelineService {
         try {
             json.write(root.resolve("pipeline-settings.json"), java.util.Map.of("backend", backend.identity(), "generation", options));
             progress(report, reportPath, stage);
-            var fetched = new FetchService(source.source(), source.normalizer(), json).fetch(List.of(reference), root, false);
-            if (fetched.hasFailures()) throw new IOException("Source fetch failed; inspect fetch-report.json");
+            var fetchFailure = new java.util.concurrent.atomic.AtomicReference<Exception>();
+            var fetched = new FetchService(source.source(), source.normalizer(), json).fetch(List.of(reference), root, false, fetchFailure::set);
+            if (fetched.hasFailures()) throw new IOException("Source fetch failed; inspect fetch-report.json", fetchFailure.get());
             Path normalized = root.resolve(fetched.entries().getFirst().normalizedPath());
             report.put("normalizedPath", root.relativize(normalized).toString());
             Problem problem = json.read(normalized, Problem.class);

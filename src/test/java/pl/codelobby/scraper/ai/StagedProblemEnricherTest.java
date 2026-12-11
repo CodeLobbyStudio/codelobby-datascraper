@@ -221,6 +221,83 @@ class StagedProblemEnricherTest {
         assertNotEquals(pipeline.cacheIdentity(TestFixtures.problem()), new StagedProblemEnricher(duplicateModel, json).cacheIdentity(TestFixtures.problem()));
     }
 
+    @Test void singletonCoverageGoalDoesNotForceDuplicateInputsForAdditionalTests() throws Exception {
+        var many = new GenerationOptions("test-model", "pl", "JAVA", 3, 7, 2000);
+        var pipeline = new StagedProblemEnricher((o,i,input,schema) -> {
+            String stage = input.path("stage").asText(); var value = QualityFixtures.reply(stage, json);
+            if (stage.equals("coverage")) value = (ObjectNode) json.tree("{\"goals\":[{\"id\":\"onlyEmpty\",\"rule\":\"The input is empty\",\"rationale\":\"Singleton boundary\"}]}");
+            if (stage.equals("cases")) {
+                assertEquals(0, input.path("testAssignments").get(1).path("coverageIds").size());
+                var tests = value.putObject("tests");
+                for (int n = 0; n < 10; n++) {
+                    var test = tests.putObject(String.format(java.util.Locale.ROOT, "test%03d", n + 1));
+                    test.putObject("arguments").set("nums", json.tree(n == 0 ? "[]" : "[" + n + "]"));
+                    test.put("expected", n).put("comparison", "EXACT").put("purpose", n == 0 ? "Mandatory empty input" : "Additional distinct input");
+                }
+            }
+            if (stage.equals("review")) {
+                assertEquals(1, input.path("cases").path("tests").get(0).path("coverageIds").size());
+                assertEquals(0, input.path("cases").path("tests").get(9).path("coverageIds").size());
+            }
+            return reply(stage, value);
+        }, json);
+        var result = pipeline.enrich(TestFixtures.problem(), many, "preserve");
+        assertEquals(10, result.rewrite().tests().size());
+        assertEquals(10, result.rewrite().tests().stream().map(t -> t.arguments()).distinct().count());
+        assertEquals(TestAssignment.POLICY, result.rawResponse().path("testAssignmentPolicy").asText());
+    }
+
+    @Test void malformedTypedCasesReceiveOneBoundedRepairWithSpecificFeedback() throws Exception {
+        for (String mode : List.of("overflow", "unordered-scalar", "oversized-data")) {
+            var requests = new AtomicInteger(); var seen = new ArrayList<String>();
+            var pipeline = new StagedProblemEnricher((o,i,input,schema) -> {
+                String stage = input.path("stage").asText(); seen.add(stage); var value = QualityFixtures.reply(stage, json);
+                if (stage.equals("cases")) {
+                    if (requests.getAndIncrement() == 0) {
+                        if (mode.equals("overflow")) ((ObjectNode) value.path("tests").path("test002").path("arguments")).set("nums", json.tree("[3000000000]"));
+                        else if (mode.equals("unordered-scalar")) ((ObjectNode) value.path("tests").path("test002")).put("comparison", "UNORDERED_ARRAY");
+                        else {
+                            var array = json.mapper().createArrayNode();
+                            for (int n = 0; n <= CaseDataLimits.MAX_ARRAY_ITEMS; n++) array.add(0);
+                            ((ObjectNode) value.path("tests").path("test002").path("arguments")).set("nums", array);
+                        }
+                    } else {
+                        String code = switch (mode) { case "overflow" -> "INVALID_VALUE_TYPE"; case "unordered-scalar" -> "INVALID_COMPARISON"; default -> "CASE_DATA_LIMIT"; };
+                        assertEquals(code, input.path("caseRepair").path("code").asText());
+                        assertTrue(input.path("caseRepair").path("details").isObject());
+                        assertEquals(2, input.path("testAssignments").size());
+                    }
+                }
+                return reply(stage, value);
+            }, json, 1);
+            var result = pipeline.enrich(TestFixtures.problem(), options, "preserve");
+            assertEquals(List.of("editorial", "coverage", "cases", "cases", "review"), seen);
+            assertEquals(2, result.rewrite().tests().size());
+        }
+    }
+
+    @Test void nativeProviderRejectionKeepsPartialResponseInAuditAndDoesNotRetryOrAcceptIt() throws Exception {
+        var calls = new AtomicInteger();
+        var adapter = new pl.codelobby.scraper.ai.ollama.OllamaProblemEnricher((uri,headers,body) -> {
+            calls.incrementAndGet();
+            var input = json.tree(body.path("messages").get(1).path("content").asText());
+            String stage = input.path("stage").asText();
+            var response = json.mapper().createObjectNode().put("done", true).put("done_reason", stage.equals("cases") ? "length" : "stop")
+                    .put("eval_count", 12000).put("prompt_eval_count", 3000);
+            response.putObject("message").put("role", "assistant").put("content", stage.equals("cases") ? "{\"examples\":[" : json.compact(QualityFixtures.reply(stage, json)));
+            return response;
+        }, json, java.net.URI.create("http://localhost:11434/api/chat"));
+        var pipeline = new StagedProblemEnricher(adapter, json, 1, 1);
+        var rejected = assertThrows(GenerationRejectedException.class, () -> pipeline.enrich(TestFixtures.problem(), options, "preserve"));
+        assertEquals(3, calls.get()); assertEquals("cases", rejected.stage());
+        assertEquals("OUTPUT_LIMIT", rejected.audit().path("errorCode").asText());
+        var last = rejected.audit().path("stages").get(2);
+        assertEquals("PROVIDER_RESPONSE_REJECTED", last.path("status").asText());
+        assertEquals(12000, last.path("response").path("eval_count").asInt());
+        assertEquals("{\"examples\":[", last.path("response").path("message").path("content").asText());
+        assertFalse(rejected.getMessage().contains("examples"));
+    }
+
     private StructuredModel.Reply reply(String stage, JsonNode value) throws java.io.IOException {
         return new StructuredModel.Reply(json.compact(value), stage + "-id", "resolved-test-model", 10, value);
     }

@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import pl.codelobby.scraper.model.Problem;
-import pl.codelobby.scraper.model.ValueTypes;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -16,10 +15,10 @@ public final class RewriteSchema {
             throw new IllegalArgumentException("Generation supports function tasks only; source snapshot remains available");
         Map<String, JsonNode> args = new LinkedHashMap<>();
         for (var parameter : problem.contract().parameters()) {
-            if (args.put(parameter.name(), ValueTypes.schema(parameter.type())) != null)
+            if (args.put(parameter.name(), CaseDataLimits.schema(parameter.type())) != null)
                 throw new IllegalArgumentException("Duplicate parameter name");
         }
-        ObjectNode expected = ValueTypes.schema(problem.contract().returnType());
+        ObjectNode expected = CaseDataLimits.schema(problem.contract().returnType());
         ObjectNode example = object(Map.of("arguments", object(args), "expected", expected,
                 "explanation", string()));
         var testFields = new LinkedHashMap<String, JsonNode>();
@@ -27,7 +26,8 @@ public final class RewriteSchema {
         testFields.put("visibility", enumeration("PUBLIC", "HIDDEN"));
         testFields.put("arguments", object(args));
         testFields.put("expected", expected);
-        testFields.put("comparison", enumeration("EXACT", "UNORDERED_ARRAY"));
+        testFields.put("comparison", problem.contract().returnType().endsWith("[]")
+                ? enumeration("EXACT", "UNORDERED_ARRAY") : enumeration("EXACT"));
         testFields.put("purpose", string());
         return object(Map.of("title", string(), "statement", string(), "examples", array(example),
                 "tests", array(object(testFields))));

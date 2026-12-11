@@ -22,6 +22,7 @@ public final class RewriteCodec {
         input.set("source", json.mapper().valueToTree(new SourceContext(problem.title(), problem.difficulty(), problem.tags(),
                 problem.statementHtml(), problem.contract(), problem.exampleInputsRaw())));
         input.set("requirements", json.mapper().valueToTree(options));
+        input.set("caseDataLimits", json.mapper().valueToTree(CaseDataLimits.description()));
         return json.compact(input);
     }
 

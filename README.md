@@ -81,11 +81,29 @@ java -jar target/codelobby-scraper.jar run \
 na każde żądanie AI. Przykładów nie trzeba zatwierdzać w trakcie pracy.
 
 `run` dopuszcza domyślnie jedną korektę etapu `cases`, jeśli wykryto powtórzone
-wejścia testowe lub po wyborze przykładów nie pozostał żaden nowy. Do modelu trafia
-poprzednia odpowiedź i konkretny błąd. Opis, plan i przypisania pozostają zachowane.
+wejścia testowe, brak nowych przykładów po selekcji, błędny typ lub zakres liczbowy,
+niedozwolone porównanie albo przekroczenie limitu jawnych danych.
+Model dostaje poprzednią odpowiedź i konkretny błąd,
+a dla wadliwej wartości także lokalizację pola i wymagany schemat.
+Opis, plan i przypisania pozostają zachowane. Wszystkie te błędy korzystają ze
+wspólnego limitu jednej korekty. Aplikacja nie zmienia niejawnie typów, nie obcina
+wartości i nie poprawia samodzielnie wyników testów.
 Sam ten mechanizm zwiększa liczbę żądań z czterech do pięciu. Opcja
 `--case-repair-attempts 0` albo `caseRepairAttempts: 0` w konfiguracji wyłącza korektę.
 Nie ponawiamy w ten sposób błędów połączenia.
+
+Generowane argumenty i wyniki przykładów/testów mają limit 128 elementów pojedynczej
+tablicy i 1024 punktów kodowych pojedynczego napisu (`bounded-inline-v1`). Schematy,
+prompty i walidator stosują te same limity. Plan pokrycia wybiera reprezentatywne
+wejścia mieszczące się w jawnych literałach JSON, zamiast wymagać wypisania np.
+30000 liczb. Oryginalne constraints pozostają bez zmian. Te małe zestawy nie
+weryfikują zachowania przy maksymalnym rozmiarze danych ani złożoności algorytmu.
+Nie dodano generatora dużych wejść ani obliczania oczekiwanych wyników bez AI.
+
+Niepełna odpowiedź Ollamy nadal odrzuca próbę. Audyt zachowuje teraz także odebraną,
+ale odrzuconą odpowiedź, w tym `done_reason` i liczniki tokenów. `OUTPUT_LIMIT`
+odróżnia wyczerpanie wyjścia od braku tekstu i innych nieobsługiwanych odpowiedzi.
+Nie próbujemy uznać fragmentu JSON za pełne zadanie ani ponawiać go bez ograniczeń.
 
 Jeżeli recenzja zgłosi `FAIL` lub `UNCERTAIN` dla poprawności testów albo pokrycia,
 a opis, ograniczenia i przykłady uzyskają `PASS`, `run` wykonuje jedną poprawę testów
@@ -98,8 +116,8 @@ każde ma osobny timeout i budżet tokenów. Wszystkie próby pozostają w audyc
 
 Program wypisuje aktualny etap i zapisuje wyniki w unikalnym `work/runs/leetcode-...`.
 Można podać `--output`, ale wskazany katalog musi być nowy lub pusty.
-Istniejące dane nie są nadpisywane. `run` obejmuje jedno zadanie; przetwarzanie
-partii, dobieranie kolejnych kandydatów i automatyczne wznowienie nie są jeszcze dostępne.
+Istniejące dane nie są nadpisywane. `run` obejmuje jedno zadanie;
+do dobierania kandydatów i przetwarzania wielu zadań służy `batch` opisany poniżej.
 
 Konfigurację można ustawić jednorazowo:
 
@@ -133,7 +151,91 @@ ukończonych artefaktów. `pipeline-settings.json` zapisuje publiczną tożsamo�
 backendu i opcje generowania, bez kluczy API. Po awarii można użyć zachowanych
 plików z dotychczasowymi poleceniami `generate`, `verify` i `export`.
 
-Szczegóły: [przebieg pojedynczego zadania](docs/PIPELINE.md).
+## Automatyczne pobieranie wielu zadań
+
+Po ustawieniu modelu w `scraper-config.json` wystarczą źródło, format i liczba
+eksportów. Nie trzeba przygotowywać listy nazw:
+
+```bash
+java -jar target/codelobby-scraper.jar batch \
+  --source leetcode --target codelobby-java-v1 \
+  --count 50 --max-attempts 100 \
+  --output work/batch-50
+```
+
+`--count` oznacza liczbę gotowych eksportów `NEEDS_REVIEW`, a nie kandydatów
+ani zadań o udowodnionej poprawności. Domyślna wartość to 50. `--max-attempts`
+ogranicza łączną liczbę uruchomień pipeline; domyślnie wynosi dwukrotność celu,
+maksymalnie 1000. Obowiązuje `1 <= count <= max-attempts <= 1000`.
+Pominięcia, odrzucenia AI, awarie i powtórzenia przerwanych prób zużywają ten sam
+budżet. Każda próba ma dodatkowo istniejące limity korekt i timeoutów AI.
+
+Opcjonalnie filtruj katalog przez `--difficulty EASY` i `--tag math` (slug tagu
+źródła). Adapter LeetCode pomija zadania płatne, a batch usuwa powtórzone referencje.
+Odkrywanie korzysta z kategorii algorytmicznej, aby zadania SQL nie zużywały budżetu
+Java. Listy, drzewa i nieobsługiwane kontrakty nadal mogą zostać pominięte po pobraniu.
+Na początku zapisuje uporządkowaną listę maksymalnie `max-attempts` kandydatów;
+przy wznowieniu nie pobiera ponownie katalogu, jeżeli ta lista jest już zapisana.
+Kolejność pochodzi ze źródła. Nie ma globalnej deduplikacji między różnymi batchami.
+
+Praca jest sekwencyjna i korzysta z tego samego `PipelineService` co `run`.
+Niezgodny kontrakt zostaje pominięty przed AI, a odrzucony wynik pozwala przejść
+do kolejnego kandydata. Brak połączenia, timeout, limity API, błędy uwierzytelnienia,
+awaria serwera lub eksportu wstrzymują batch. Nie ma automatycznego przełączania
+na inny model. Pozostałe filtry zgodności są takie jak dla `run`; zadania z mutacją
+argumentów, dowolną kolejnością wyników lub dodatkowymi regułami oceniania nadal
+wymagają przeglądu zgodności z runnerem. Sama obsługiwana sygnatura nie wystarcza.
+Eksporter CodeLobby odrzuca przed AI jawne sekcje `Custom Judge:` i wskazane
+w oryginale zezwolenie na dowolną kolejność odpowiedzi. Chroni to m.in. przed
+eksportem testów sprawdzających wyłącznie liczbę usuniętych elementów, gdy zadanie
+wymaga również sprawdzenia zmodyfikowanej tablicy. To konserwatywne rozpoznawanie
+jawnych angielskich sformułowań, a nie pełny analizator semantyki każdego zadania.
+
+Po przywróceniu usługi lub ponownym uruchomieniu komputera:
+
+```bash
+java -jar target/codelobby-scraper.jar batch --resume work/batch-50
+```
+
+`--resume` podaje się samodzielnie. Używa zapisanego modelu, opcji, promptu i limitów;
+nie wczytuje bieżącego `scraper-config.json` ani domyślnych zmiennych wyboru modelu.
+Klucz API jest nadal pobierany ze środowiska. Zmiana tożsamości backendu, np.
+endpointu lub ustawień losowania Ollamy, blokuje wznowienie do czasu przywrócenia
+oryginalnej konfiguracji. Nie można zwiększać budżetu tego samego batcha.
+Do wznowienia używaj tego samego wydania scrapera i tej samej wersji modelu;
+program sprawdza jego nazwę i konfigurację, ale nie identyfikuje wag lokalnego modelu.
+
+Każda próba dostaje osobny `tasks/attempt-NNNN/` z raportem pipeline, źródłem,
+audytem i eksportem. Ponawiana próba zaczyna całe zadanie od początku w nowym
+katalogu. Nie nadpisuje nieudanej próby. Przerwane zadanie zużywa już przydzieloną
+próbę. Jeśli pipeline zdążył zapisać końcowy sukces, ale batch nie zapisał wyniku,
+wznowienie odzyskuje ten eksport bez ponownego generowania.
+
+`batch-report.json` jest atomowym punktem wznowienia oraz indeksem eksportów.
+Zawiera plan, referencje, historię prób i względne ścieżki `exportPath`.
+Nie przekazuj całego raportu do API tworzenia zadania — payloady CodeLobby to
+`create-task.json` we wskazanych katalogach eksportów. Nie zmieniono ich formatu.
+Sumy SHA-256 wykrywają brakujące lub zmienione ukończone eksporty przed kontynuacją.
+Blokada systemowa zapobiega równoczesnej pracy dwóch procesów w jednym katalogu;
+pozostały plik `.batch.lock` nie wymaga usuwania po restarcie.
+
+| Stan końcowy | Znaczenie | Kod wyjścia |
+| --- | --- | --- |
+| `COMPLETED` | Osiągnięto cel eksportów | 0 |
+| `BUDGET_EXHAUSTED` | Wykorzystano limit prób | 3 |
+| `SOURCE_EXHAUSTED` | Skończyła się zapisana lista kandydatów | 3 |
+| `PAUSED` | Usługa lub eksport wymaga przywrócenia, potem `--resume` | 4 |
+| `INTERRUPTED` | Obsłużone przerwanie; wyniki zachowano | 130 |
+
+Nieobsłużony błąd konfiguracji lub zapisu kończy polecenie kodem 1; błędna składnia
+CLI kodem 2. Nagłe zabicie procesu może pozostawić `RUNNING` albo `DISCOVERING`;
+nie oznacza to, że proces nadal działa. `--resume` sprawdza taki stan pod blokadą.
+Gdy budżet już się skończył, wznowienie nie uruchomi dodatkowego AI.
+Bez `--output` program tworzy unikalny katalog pod `work/batches/` i wypisuje ścieżkę.
+Przechowuj katalog całego batcha do czasu zakończenia i przeglądu eksportów.
+
+Batch nie importuje danych do bazy i nie dodaje niezależnej kontroli semantyki,
+wyników ani ograniczeń zapisanych w języku naturalnym. Recenzja AI pozostaje opinią.
 
 ## Ręczny przebieg z lokalnym modelem Ollama
 
@@ -570,7 +672,6 @@ nie są zależnościami tej wersji.
 Dokumentacja:
 
 - [Etapy generowania i interpretacja recenzji AI](docs/AI_QUALITY.md)
-- [Wyniki próby siedmiu zadań i ograniczenia jakości AI](docs/SAMPLE_RUNS.md)
 - [Architektura, wzorce i dodawanie adapterów](docs/ARCHITECTURE.md)
 - [Format danych i kontrakt integracyjny](docs/DATA_FORMAT.md)
 - [Schemat Problem](schema/problem.schema.json)

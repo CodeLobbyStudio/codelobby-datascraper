@@ -40,6 +40,8 @@ public final class ValueTypes {
             case "boolean" -> "boolean";
             default -> "string";
         });
+        if (type.equals("integer") || type.equals("int")) node.put("minimum", Integer.MIN_VALUE).put("maximum", Integer.MAX_VALUE);
+        if (type.equals("long")) node.put("minimum", Long.MIN_VALUE).put("maximum", Long.MAX_VALUE);
         return node;
     }
 }

@@ -18,6 +18,7 @@ public final class CodeLobbyJavaExporter implements ProblemExporter {
     @Override public String profile() { return "codelobby-java-v1"; }
 
     @Override public void validateSource(Problem problem) {
+        JavaEvaluationCompatibility.validate(problem);
         var contract = problem.contract();
         if (!"METHOD".equals(contract.kind()) || contract.parameters().size() > 8)
             throw new IllegalArgumentException("Runner requires a method with at most eight parameters");
@@ -33,6 +34,7 @@ public final class CodeLobbyJavaExporter implements ProblemExporter {
         return """
                 Target: codelobby-java-v1. Runner compares exact, typed return values and array contents.
                 It cannot express unordered answers, alternative valid results or floating-point tolerance.
+                It cannot inspect mutations to input parameters or execute source-specific custom judges.
                 Preserve the ORIGINAL evaluation rules. Never impose an order or choose EXACT merely to fit this target.
                 The reviewer must report FAIL or UNCERTAIN if the candidate relies on unsupported evaluation semantics.
                 A matching signature is not proof that the original problem is compatible with this target.

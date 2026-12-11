@@ -23,7 +23,16 @@ class TestAssignmentTest {
         assertEquals(5, assignments.size());
         assertEquals(5, assignments.stream().map(TestAssignment::id).distinct().count());
         assertEquals(List.of("a", "b"), assignments.stream().flatMap(a -> a.coverageIds().stream()).distinct().toList());
+        assertTrue(assignments.subList(2, 5).stream().allMatch(a -> a.coverageIds().isEmpty()));
         assertThrows(UnsupportedOperationException.class, () -> assignments.getFirst().coverageIds().add("other"));
+    }
+
+    @Test void singletonBoundaryIsAssignedExactlyOnceWhileSurplusTestsRemainDistinctExtraCases() {
+        var assignments = TestAssignment.forPlan(List.of("exactly-n-one"), new GenerationOptions("model", "pl", "JAVA", 3, 7, 12000));
+        assertEquals(1, assignments.stream().filter(a -> a.coverageIds().contains("exactly-n-one")).count());
+        assertEquals(9, assignments.stream().filter(a -> a.coverageIds().isEmpty()).count());
+        assertEquals(List.of("exactly-n-one"), assignments.getFirst().coverageIds());
+        assertEquals(7, assignments.stream().filter(a -> a.visibility() == ProblemDraft.Visibility.HIDDEN).count());
     }
 
     @Test void rejectsImpossibleOrAmbiguousPlans() {

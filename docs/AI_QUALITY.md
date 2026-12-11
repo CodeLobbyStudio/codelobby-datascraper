@@ -102,9 +102,38 @@ Nie dodano generatora testów opartego na rozwiązaniu referencyjnym. Port
 
 W `quality-v1` model sam dobierał etykiety i mógł pominąć cel mimo zwrócenia
 wymaganej liczby testów. W wersji v2 `testAssignments` wyznacza program.
-Każdy cel otrzymuje test; dodatkowe testy są rozdzielane cyklicznie między cele.
+Każdy cel otrzymuje dokładnie jedno obowiązkowe przypisanie. Dodatkowe testy mają
+puste `coverageIds` i służą poszerzeniu zestawu o inne, unikalne dopuszczalne wejścia.
+Polityka `mandatory-once-plus-extra-v1` zapobiega sprzecznym obowiązkom, np.
+wielokrotnemu przypisaniu celu wymagającego dokładnie `n=1` przy zakazie duplikatów.
+Suma przypisanych celów nadal musi pokrywać cały plan; pusty cel dodatkowego testu
+nie pozwala pominąć żadnego obowiązkowego celu. Recenzent nadal ocenia rzeczywiste
+pokrycie, a nie tylko obecność metadanych.
 Odpowiedź Cases ma `tests` jako obiekt z obowiązkowymi kluczami `test001`, itd.
 Wartości zawierają tylko `arguments`, `expected`, `comparison` i `purpose`.
 Po kontroli kluczy aplikacja dołącza metadane. Publiczny format szkicu i CodeLobby
 nadal zawiera dotychczasową listę testów. Zmiana kontraktu unieważnia stary cache.
 Nie należy naprawiać odrzuconych v1 wyników przez dopisywanie etykiet do starych danych.
+
+Schematy wartości integer/int i long zawierają granice typów Javy, również wewnątrz
+tablic. Porównanie `UNORDERED_ARRAY` jest oferowane tylko dla wyniku tablicowego.
+Walidator niezależnie kontroluje typy i zakresy. Kody `INVALID_VALUE_TYPE` oraz
+`INVALID_COMPARISON` pozwalają wykorzystać istniejącą, ograniczoną korektę cases;
+informacja zwrotna zawiera lokalizację błędu i wymagany typ/schemat. Nigdy nie ma
+niejawnej konwersji, obcinania liczb ani zmiany znaczenia porównania.
+
+`CaseDataLimits` udostępnia politykę `bounded-inline-v1`: do 128 elementów jednej
+tablicy i 1024 punktów kodowych jednego napisu w jawnych argumentach i wynikach.
+Limity są przekazywane również etapowi coverage. Maksymalny rozmiar kolekcji z
+oryginału nie może stać się obowiązkowym celem, jeśli nie mieści się w tych limitach.
+Program nie zmienia źródłowych constraints ani nie udaje testowania wydajności dla
+dużych danych. Polityka uczestniczy w cache; odpowiedź przekraczająca limit może
+wykorzystać istniejącą, pojedynczą korektę cases (`CASE_DATA_LIMIT`).
+
+Adapter Ollamy zgłasza odebraną, ale odrzuconą odpowiedź przez `AiResponseException`.
+Audyt zachowuje ją przed odrzuceniem, także dla `done_reason: length`, braku tekstu,
+wywołań narzędzi i innych nieobsługiwanych kształtów. Komunikat CLI jest kontrolowany;
+surowa odpowiedź jest wyłącznie dowodem w audycie, nigdy poprawnym szkicem.
+Wyczerpanie wyjścia nie powoduje nieograniczonych ponowień. Jawny błąd usługi
+powoduje wstrzymanie batcha, a odrzucona odpowiedź dotycząca pojedynczego zadania
+pozostaje nieudaną próbą. Starszych niepełnych audytów nie można uzupełnić wstecz.

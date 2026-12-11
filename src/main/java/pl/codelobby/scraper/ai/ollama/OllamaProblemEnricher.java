@@ -2,6 +2,7 @@ package pl.codelobby.scraper.ai.ollama;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import pl.codelobby.scraper.ai.GenerationOptions;
+import pl.codelobby.scraper.ai.AiResponseException;
 import pl.codelobby.scraper.ai.ProblemEnricher;
 import pl.codelobby.scraper.ai.RewriteCodec;
 import pl.codelobby.scraper.ai.RewriteSchema;
@@ -46,16 +47,20 @@ public final class OllamaProblemEnricher implements ProblemEnricher, StructuredM
         var generation = body.putObject("options").put("num_predict", options.maxOutputTokens()).put("num_ctx", 16384);
         sampling.apply(generation);
         JsonNode response = transport.post(endpoint, Map.of(), body);
-        if (response == null || response.hasNonNull("error") || !response.path("done").isBoolean()
-                || !response.path("done").asBoolean() || !"stop".equals(response.path("done_reason").asText()))
-            throw new IOException("Ollama response failed or was incomplete; no draft created");
+        if (response == null || !response.isObject()) throw new AiResponseException(AiResponseException.Reason.INVALID_RESPONSE, response);
+        if (response.hasNonNull("error")) throw new AiResponseException(AiResponseException.Reason.PROVIDER_ERROR, response);
+        if ("length".equals(response.path("done_reason").asText())) throw new AiResponseException(AiResponseException.Reason.OUTPUT_LIMIT, response);
+        if (!response.path("done").isBoolean() || !response.path("done").asBoolean()
+                || !"stop".equals(response.path("done_reason").asText()))
+            throw new AiResponseException(AiResponseException.Reason.INCOMPLETE_RESPONSE, response);
         JsonNode message = response.path("message");
         JsonNode toolCalls = message.path("tool_calls");
         boolean hasToolCalls = !toolCalls.isMissingNode() && !toolCalls.isNull()
                 && !(toolCalls.isArray() && toolCalls.isEmpty());
-        if (!"assistant".equals(message.path("role").asText()) || !message.path("content").isTextual()
-                || message.path("content").asText().isBlank() || hasToolCalls)
-            throw new IOException("Ollama returned no supported structured text");
+        if (hasToolCalls) throw new AiResponseException(AiResponseException.Reason.TOOL_CALLS, response);
+        if (!"assistant".equals(message.path("role").asText())) throw new AiResponseException(AiResponseException.Reason.INVALID_RESPONSE, response);
+        if (!message.path("content").isTextual() || message.path("content").asText().isBlank())
+            throw new AiResponseException(AiResponseException.Reason.EMPTY_TEXT, response);
         String text = message.path("content").asText();
         String responseId = "local-" + JsonFiles.sha256(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         long tokens = Math.max(0, response.path("prompt_eval_count").asLong(0)) + Math.max(0, response.path("eval_count").asLong(0));
